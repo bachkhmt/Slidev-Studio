@@ -73,4 +73,8 @@ describe('tokenMatches', () => {
   ])('rejects %s', (_label, header) => {
     expect(tokenMatches(token, header as string | string[] | undefined)).toBe(false)
   })
+  it('never matches while no token is set, even an empty bearer value', () => {
+    expect(tokenMatches('', 'Bearer ')).toBe(false)
+    expect(tokenMatches('', 'Bearer x')).toBe(false)
+  })
 })

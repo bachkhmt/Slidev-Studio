@@ -25,6 +25,8 @@ let focusOnReady = false
 let appInitialized = false
 const closeCoordinator = registerCloseCoordinator(async () => {
   try {
+    // Stop taking agent calls first, and remove our endpoint.json.
+    await mcpRuntime?.stop()
     await taskRegistry.cancelAll()
     projectStore?.flushSync()
     await processManager?.stopAll()
@@ -38,6 +40,28 @@ const closeCoordinator = registerCloseCoordinator(async () => {
 let projectStore: typeof import('./services/projectStore').projectStore | null = null
 let processManager: typeof import('./services/processManager').processManager | null = null
 let reportManager: typeof import('./services/reportManager').reportManager | null = null
+let mcpRuntime: import('./mcp/runtime').McpRuntime | null = null
+
+/** Starts the local MCP server when settings.mcp.enabled is on; never blocks or breaks startup. */
+async function startMcp(): Promise<void> {
+  if (!projectStore) return
+  try {
+    const [{ startMcpRuntime }, { createStudioServer }] = await Promise.all([
+      import('./mcp/runtime'),
+      import('./mcp/server')
+    ])
+    const appVersion = app.getVersion()
+    mcpRuntime = await startMcpRuntime({
+      settings: projectStore.getSettings().mcp,
+      configDir: projectStore.getConfigDir(),
+      appVersion,
+      createServer: (context) => createStudioServer(context, appVersion)
+    })
+    if (mcpRuntime) diag('mcp-started', { port: mcpRuntime.port })
+  } catch (error) {
+    diag('mcp-start-error', { message: (error as Error).message })
+  }
+}
 let getSettingsBackgroundColor: typeof import('./services/themeColors').getSettingsBackgroundColor | null = null
 
 function currentLanHost(): string | undefined {
@@ -238,6 +262,7 @@ void app.whenReady().then(async () => {
   const reportsIpc = await import('./ipc/reports.ipc')
   reportsIpc.registerReportsIpc()
   reportManager = (await import('./services/reportManager')).reportManager
+  void startMcp()
   await pidRegistry.reapOrphans()
   createWindow()
   appInitialized = true

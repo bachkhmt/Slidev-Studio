@@ -31,7 +31,8 @@ async function start(options: Partial<Parameters<typeof createMcpHost>[0]> = {})
   return { host, port }
 }
 
-type Res = { status: number; body: string; json: () => any }
+type Rpc = { result?: { serverInfo: { name: string } }; error?: { code: number; message: string }; instanceId?: string }
+type Res = { status: number; body: string; json: () => Rpc }
 function request(
   port: number,
   { method = 'POST', path = '/mcp', headers = {}, body }: { method?: string; path?: string; headers?: Record<string, string>; body?: string | Buffer }

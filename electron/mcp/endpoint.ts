@@ -66,7 +66,8 @@ export async function removeEndpoint(endpoint: PublishedEndpoint): Promise<void>
 
 /** Constant-time check of an `Authorization: Bearer <token>` header. */
 export function tokenMatches(token: string, header: string | string[] | undefined): boolean {
-  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false
+  // An unset (empty) token must never match, not even an empty bearer value.
+  if (!token || typeof header !== 'string' || !header.startsWith('Bearer ')) return false
   const provided = Buffer.from(header.slice('Bearer '.length), 'utf8')
   const expected = Buffer.from(token, 'utf8')
   if (provided.length !== expected.length) return false

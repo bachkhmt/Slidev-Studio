@@ -25,6 +25,7 @@ export interface McpHost {
   listen(port: number): Promise<number>
   close(): Promise<void>
   setToken(token: string): void
+  setInstanceId(instanceId: string): void
   address(): AddressInfo | null
 }
 
@@ -61,6 +62,7 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
 
 export function createMcpHost(options: McpHostOptions): McpHost {
   let token = options.token
+  let instanceId = options.instanceId
   const maxConcurrent = options.maxConcurrent ?? 4
   const maxBodyBytes = options.maxBodyBytes ?? 2 * 1024 * 1024
   let active = 0
@@ -83,7 +85,7 @@ export function createMcpHost(options: McpHostOptions): McpHost {
     const path = (req.url || '').split('?')[0]
     if (path === HEALTH_PATH) {
       if (req.method !== 'GET') return sendJson(res, 405, rpcError(-32000, 'Method not allowed'), { Allow: 'GET' })
-      return sendJson(res, 200, { instanceId: options.instanceId })
+      return sendJson(res, 200, { instanceId })
     }
     if (path !== MCP_PATH) return sendJson(res, 404, rpcError(-32000, 'Not found'))
     if (req.method !== 'POST') return sendJson(res, 405, rpcError(-32000, 'Method not allowed'), { Allow: 'POST' })
@@ -141,6 +143,9 @@ export function createMcpHost(options: McpHostOptions): McpHost {
     },
     setToken(next) {
       token = next
+    },
+    setInstanceId(next) {
+      instanceId = next
     },
     address() {
       const address = server.address()
