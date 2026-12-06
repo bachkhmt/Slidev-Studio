@@ -258,8 +258,10 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
 6. Pha 2: `DraftRegistry`, tool ghi, `wait_for_compile` (A6), gắn với `allowWrite`.
    - **[XONG `b5cc970`]** Draft registry, tool ghi có guard và checkpoint compile; kiểm tra A6 và phần từ chối ghi A6b trong `tests/mcpTools.test.ts`.
 7. UI Settings: bật/tắt, xoay token, đoạn config cho từng client, badge kết nối.
-   - **TIẾP THEO: bước 7.**
+   - **[XONG `ede8120`]** Bật/tắt MCP không cần khởi động lại, xoay token, sao chép cấu hình Claude Code/Codex và hiển thị lần gọi gần nhất. Kiểm tra điều khiển trong `tests/mcpControls.test.ts`.
+   - **TIẾP THEO:** mở draft PR vào `main`; ghi rõ kết quả kiểm tra và các mục chưa chạy.
 8. A11 và A12, cổng cuối, reviewer.
+   - Bỏ qua theo phạm vi ticket. Không chạy Electron e2e.
 
 ## 11. Rủi ro còn lại
 
