@@ -256,8 +256,9 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
 5. `PreviewCapture` (A10).
    - Bỏ qua theo phạm vi ticket (cần Electron có giao diện).
 6. Pha 2: `DraftRegistry`, tool ghi, `wait_for_compile` (A6), gắn với `allowWrite`.
-   - **TIẾP THEO: bước 6.**
+   - **[XONG `b5cc970`]** Draft registry, tool ghi có guard và checkpoint compile; kiểm tra A6 và phần từ chối ghi A6b trong `tests/mcpTools.test.ts`.
 7. UI Settings: bật/tắt, xoay token, đoạn config cho từng client, badge kết nối.
+   - **TIẾP THEO: bước 7.**
 8. A11 và A12, cổng cuối, reviewer.
 
 ## 11. Rủi ro còn lại
