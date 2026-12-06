@@ -1,5 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { McpServerContext } from './runtime'
+import type { StudioToolServices } from './tools/common'
+import { registerFileTools } from './tools/files'
+import { registerProjectTools } from './tools/projects'
+import { registerSlideTools } from './tools/slides'
 
 /**
  * Builds the Slidev Studio MCP server for one request. Tools are registered here
@@ -7,7 +11,11 @@ import type { McpServerContext } from './runtime'
  * `context.allowWrite`. Every tool that takes a path resolves it with
  * `resolveProjectPath` (electron/mcp/projectPath.ts).
  */
-export function createStudioServer(context: McpServerContext, appVersion: string): McpServer {
+export function createStudioServer(
+  context: McpServerContext,
+  appVersion: string,
+  services: StudioToolServices
+): McpServer {
   const server = new McpServer(
     { name: 'slidev-studio', version: appVersion },
     {
@@ -16,5 +24,8 @@ export function createStudioServer(context: McpServerContext, appVersion: string
         (context.allowWrite ? 'Write tools are enabled.' : 'Read-only: the user has not enabled write tools.')
     }
   )
+  registerProjectTools(server, services)
+  registerSlideTools(server, services)
+  registerFileTools(server, services)
   return server
 }

@@ -44,7 +44,9 @@ let mcpRuntime: import('./mcp/runtime').McpRuntime | null = null
 
 /** Starts the local MCP server when settings.mcp.enabled is on; never blocks or breaks startup. */
 async function startMcp(): Promise<void> {
-  if (!projectStore) return
+  if (!projectStore || !processManager) return
+  const store = projectStore
+  const processes = processManager
   try {
     const [{ startMcpRuntime }, { createStudioServer }] = await Promise.all([
       import('./mcp/runtime'),
@@ -55,7 +57,12 @@ async function startMcp(): Promise<void> {
       settings: projectStore.getSettings().mcp,
       configDir: projectStore.getConfigDir(),
       appVersion,
-      createServer: (context) => createStudioServer(context, appVersion)
+      createServer: (context) => createStudioServer(context, appVersion, {
+        projectStore: store,
+        processManager: processes,
+        userData: app.getPath('userData'),
+        onCall: (tool, projectId, ms, ok) => diag('mcp-call', { tool, projectId, ms, ok })
+      })
     })
     if (mcpRuntime) diag('mcp-started', { port: mcpRuntime.port })
   } catch (error) {

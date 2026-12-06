@@ -45,7 +45,11 @@ function resolveSibling(entryFile: string, reference: string): string {
   return `${drive ? `${drive}/` : combined.startsWith('/') ? '/' : ''}${output.join('/')}`
 }
 
-export function parseSlideIndex(markdown: string, entryFile: string): SlideSourceRange[] {
+export function parseSlideIndex(
+  markdown: string,
+  entryFile: string,
+  resolveSource = resolveSibling
+): SlideSourceRange[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   const separators: number[] = []
   let fence: string | null = null
@@ -72,7 +76,7 @@ export function parseSlideIndex(markdown: string, entryFile: string): SlideSourc
     cursor = 2
   }
   const push = (end: number) => {
-    const resolved = src ? resolveSibling(entryFile, src) : undefined
+    const resolved = src ? resolveSource(entryFile, src) : undefined
     ranges.push({
       no: ranges.length + 1,
       startLine: start + 1,

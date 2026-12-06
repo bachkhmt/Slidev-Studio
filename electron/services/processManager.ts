@@ -92,7 +92,7 @@ export class ProcessManager {
   private pendingLogBatches = new Map<string, ProcessLogLine[]>()
   private logSequence = new Map<string, number>()
   private compileErrors = new Map<string, CompileErrorAggregator>()
-  private compileErrorActive = new Set<string>()
+  private compileErrorActive = new Map<string, Extract<CompileEvent, { type: 'error' }>[]>()
   private pendingTrust = new Map<
     string,
     (result: { approved: boolean; ignoreScripts: boolean; choice: 'once' | 'remember' | 'cancel' }) => void
@@ -174,7 +174,11 @@ export class ProcessManager {
   private emitCompileEvents(projectId: string, events: CompileEvent[], instance?: ProcessInstance): void {
     for (const event of events) {
       if (event.type === 'error') {
-        this.compileErrorActive.add(projectId)
+        const open = this.compileErrorActive.get(projectId) ?? []
+        const other = open.filter(({ file, line, slideNo }) =>
+          file !== event.file || line !== event.line || slideNo !== event.slideNo
+        )
+        this.compileErrorActive.set(projectId, [...other.slice(-19), event])
         this.send('process:compile-error', { projectId, ...event, message: event.summary })
       } else {
         if (this.compileErrorActive.delete(projectId)) this.send('process:compile-ok', { projectId })
@@ -334,6 +338,12 @@ export class ProcessManager {
 
   public getLogs(projectId: string): ProcessLogLine[] {
     return [...(this.instances.get(projectId)?.logs || [])]
+  }
+
+  public getCompileErrors(projectId: string): Omit<Extract<CompileEvent, { type: 'error' }>, 'type' | 'raw' | 'column'>[] {
+    return (this.compileErrorActive.get(projectId) ?? []).map(({ file, line, slideNo, summary }) => ({
+      file, line, slideNo, summary
+    }))
   }
 
   public release(projectId: string): void {
