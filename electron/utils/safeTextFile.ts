@@ -1,9 +1,12 @@
 import fs from 'fs-extra'
 import path from 'path'
+import { createHash } from 'node:crypto'
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024
-export type SafeFileResult = { kind: 'text' | 'binary' | 'too-large'; size: number; content?: string }
+export type SafeFileResult =
+  | { kind: 'text'; size: number; content: string; diskHash?: string }
+  | { kind: 'binary' | 'too-large'; size: number; content?: undefined }
 const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|pdf|zip|gz|7z|woff2?|ttf|otf|mp[34]|mov|webm|exe|dll|icns)$/i
-export async function readSafeTextFile(file: string): Promise<SafeFileResult> {
+export async function readSafeTextFile(file: string, hash = false): Promise<SafeFileResult> {
   const handle = await fs.promises.open(file, 'r')
   try {
     const stat = await handle.stat()
@@ -14,7 +17,12 @@ export async function readSafeTextFile(file: string): Promise<SafeFileResult> {
     if (data.length > MAX_TEXT_BYTES) return { kind: 'too-large', size: data.length }
     if (data.subarray(0, 8192).includes(0)) return { kind: 'binary', size: data.length }
     try {
-      return { kind: 'text', size: data.length, content: new TextDecoder('utf-8', { fatal: true }).decode(data) }
+      return {
+        kind: 'text',
+        size: data.length,
+        content: new TextDecoder('utf-8', { fatal: true, ignoreBOM: hash }).decode(data),
+        ...(hash ? { diskHash: createHash('sha256').update(data).digest('hex') } : {})
+      }
     } catch {
       return { kind: 'binary', size: data.length }
     }

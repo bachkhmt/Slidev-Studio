@@ -106,8 +106,14 @@ export class CollaborationService {
     projectFile(root, relative)
     if (relative === section.file && content !== undefined) validateSectionMarkdown(content)
   }
-  async writeFile(root: string, target: string, content: string): Promise<void> {
+  async writeFile(
+    root: string,
+    target: string,
+    content: string,
+    beforeWrite?: () => Promise<void>
+  ): Promise<void> {
     if (!(await fs.pathExists(projectFile(root, 'slidev-collab.json')))) {
+      await beforeWrite?.()
       await atomicWriteFile(target, content)
       return
     }
@@ -115,6 +121,7 @@ export class CollaborationService {
       root,
       async () => {
         await this.assertWritable(root, target, content, true)
+        await beforeWrite?.()
         await atomicWriteFile(target, content)
       },
       true

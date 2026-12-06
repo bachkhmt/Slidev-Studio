@@ -1,0 +1,33 @@
+{"iter":1500,"ms":3043.8,"mdBytes":109012,"sink":25374211}
+# Profile: `node --import /private/tmp/claude-501/s/565436348247/scratchpad/bench/ts-resolve.mjs /private/tmp/claude-501/s/565436348247/scratchpad/bench/bench.ts`
+
+6371 ms in all; 31% of it in the repository's own code.
+
+| Function | File | Total | Self | Calls | Unit |
+| --- | --- | ---: | ---: | ---: | --- |
+| `checkSlideMarkdown` | `src/lib/markdownGuard.ts:5` | 12% (760 ms) | 355 ms | - | `src/lib/` |
+| `parseSlideIndex` | `src/lib/slideIndex.ts:48` | 12% (740 ms) | 345 ms | - | `src/lib/` |
+| `locateSource` | `src/lib/sourceLocator.ts:115` | 11% (719 ms) | 315 ms | - | `src/lib/` |
+| `foldText` | `shared/preview/textNormalize.ts:1` | 9% (569 ms) | 414 ms | - | `shared/preview/` |
+| `(anonymous):131` | `src/lib/sourceLocator.ts:131` | 5% (311 ms) | 233 ms | - | `src/lib/` |
+| `looksLikeFrontmatter` | `src/lib/slideIndex.ts:22` | 3% (170 ms) | 1 ms | - | `src/lib/` |
+| `fenceState` | `src/lib/slideIndex.ts:10` | 2% (122 ms) | 74 ms | - | `src/lib/` |
+| `stripAnsi` | `electron/utils/stripAnsi.ts:3` | 2% (110 ms) | 46 ms | - | `electron/utils/` |
+| `(anonymous):26` | `src/lib/slideIndex.ts:26` | 2% (97 ms) | 49 ms | - | `src/lib/` |
+| `isSeparator` | `src/lib/slideIndex.ts:18` | 1% (89 ms) | 33 ms | - | `src/lib/` |
+| `(anonymous):23` | `src/lib/slideIndex.ts:23` | 1% (68 ms) | 68 ms | - | `src/lib/` |
+
+## What to port
+
+- **`checkSlideMarkdown`** (12%): Hot and exported by `src/lib/`: port it (`rust-anything bridge /Users/mac/Projects/Slidev src/lib/`), then check `rust-anything bench`.
+- **`parseSlideIndex`** (12%): Hot and exported by `src/lib/`: port it (`rust-anything bridge /Users/mac/Projects/Slidev src/lib/`), then check `rust-anything bench`.
+- **`locateSource`** (11%): Hot and exported by `src/lib/`: port it (`rust-anything bridge /Users/mac/Projects/Slidev src/lib/`), then check `rust-anything bench`.
+- **`foldText`** (9%): Hot and exported by `shared/preview/`: port it (`rust-anything bridge /Users/mac/Projects/Slidev shared/preview/`), then check `rust-anything bench`.
+- **`(anonymous):131`** (5%): Hot inside `src/lib/`: port the exported function that calls it, with it.
+- **`looksLikeFrontmatter`** (3%): Hot inside `src/lib/`: port the exported function that calls it, with it.
+- **`fenceState`** (2%): Hot inside `src/lib/`: port the exported function that calls it, with it.
+- **`stripAnsi`** (2%): Hot and exported by `electron/utils/`: port it (`rust-anything bridge /Users/mac/Projects/Slidev electron/utils/`), then check `rust-anything bench`.
+- **`(anonymous):26`** (2%): Hot inside `src/lib/`: port the exported function that calls it, with it.
+- **`isSeparator`** (1%): Hot inside `src/lib/`: port the exported function that calls it, with it.
+- **`(anonymous):23`** (1%): Hot inside `src/lib/`: port the exported function that calls it, with it.
+

@@ -2,6 +2,7 @@ export interface SlideSourceRange {
   no: number
   startLine: number
   contentStartLine: number
+  contentEndLine?: number
   endLine: number
   file: string
   src?: string
@@ -45,7 +46,12 @@ function resolveSibling(entryFile: string, reference: string): string {
   return `${drive ? `${drive}/` : combined.startsWith('/') ? '/' : ''}${output.join('/')}`
 }
 
-export function parseSlideIndex(markdown: string, entryFile: string): SlideSourceRange[] {
+export function parseSlideIndex(
+  markdown: string,
+  entryFile: string,
+  resolveSource = resolveSibling,
+  includeFrontmatter = false
+): SlideSourceRange[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   const separators: number[] = []
   let fence: string | null = null
@@ -63,6 +69,7 @@ export function parseSlideIndex(markdown: string, entryFile: string): SlideSourc
   const ranges: SlideSourceRange[] = []
   let start = 0,
     body = 0,
+    replaceFrom: number | undefined,
     cursor = 0,
     src: string | undefined
   if (separators[0] === 0 && separators.length > 1) {
@@ -72,13 +79,14 @@ export function parseSlideIndex(markdown: string, entryFile: string): SlideSourc
     cursor = 2
   }
   const push = (end: number) => {
-    const resolved = src ? resolveSibling(entryFile, src) : undefined
+    const resolved = src ? resolveSource(entryFile, src) : undefined
     ranges.push({
       no: ranges.length + 1,
       startLine: start + 1,
-      contentStartLine: body + 1,
+      contentStartLine: (includeFrontmatter ? (replaceFrom ?? body) : body) + 1,
       endLine: Math.max(body + 1, end),
       file: resolved || entryFile,
+      ...(includeFrontmatter ? { contentEndLine: end } : {}),
       ...(resolved ? { src: resolved } : {})
     })
   }
@@ -87,11 +95,13 @@ export function parseSlideIndex(markdown: string, entryFile: string): SlideSourc
     push(boundary)
     start = boundary + 1
     body = start
+    replaceFrom = undefined
     src = undefined
     const close = separators[cursor + 1]
     if (close !== undefined && looksLikeFrontmatter(lines.slice(start, close))) {
       src = srcOf(start, close)
       body = close + 1
+      replaceFrom = start
       start = body
       cursor++
     }

@@ -12,7 +12,7 @@ function isSameOrInside(parentPath: string, candidatePath: string): boolean {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
-export function registerProjectsIpc(): void {
+export function registerProjectsIpc(onSettingsChanged?: (settings: ReturnType<typeof projectStore.getSettings>) => void): void {
   ipcMain.handle('projects:list', async (): Promise<ProjectItem[]> => {
     return Promise.all(
       projectStore.getProjects().map(async (project) => ({ ...project, missing: !(await fs.pathExists(project.path)) }))
@@ -135,7 +135,9 @@ export function registerProjectsIpc(): void {
   ipcMain.handle(
     'projects:updateSettings',
     async (_event, partial: DeepPartial<ReturnType<typeof projectStore.getSettings>>) => {
-      return projectStore.updateSettings(partial)
+      const settings = projectStore.updateSettings(partial)
+      onSettingsChanged?.(settings)
+      return settings
     }
   )
 

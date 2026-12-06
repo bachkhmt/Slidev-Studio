@@ -3,14 +3,13 @@ import { processManager, ProcessInstance } from '../services/processManager'
 import { projectStore } from '../services/projectStore'
 import { samePath } from '../utils/path'
 import { assertInsideAllowedRoot } from '../utils/pathGuard'
+import { validatePreviewProject } from '../utils/validatePreviewProject'
 import path from 'path'
 
 function validateProject(projectId: string, projectPath: string, entryFile: string): void {
   const project = projectStore.getProject(projectId)
   if (!project || !samePath(project.path, projectPath)) throw new Error('Dự án không hợp lệ hoặc chưa được đăng ký')
-  if (typeof entryFile !== 'string' || !/^[^\\/]+\.md$/i.test(entryFile) || entryFile.includes('..')) {
-    throw new Error('File trình chiếu không hợp lệ')
-  }
+  validatePreviewProject(entryFile)
   assertInsideAllowedRoot(path.join(projectPath, entryFile), 'read')
 }
 

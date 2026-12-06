@@ -25,6 +25,8 @@ let focusOnReady = false
 let appInitialized = false
 const closeCoordinator = registerCloseCoordinator(async () => {
   try {
+    // Stop taking agent calls first, and remove our endpoint.json.
+    await mcpController?.stop()
     await taskRegistry.cancelAll()
     projectStore?.flushSync()
     await processManager?.stopAll()
@@ -38,6 +40,7 @@ const closeCoordinator = registerCloseCoordinator(async () => {
 let projectStore: typeof import('./services/projectStore').projectStore | null = null
 let processManager: typeof import('./services/processManager').processManager | null = null
 let reportManager: typeof import('./services/reportManager').reportManager | null = null
+let mcpController: ReturnType<typeof import('./mcp/controller').createMcpController> | undefined
 let getSettingsBackgroundColor: typeof import('./services/themeColors').getSettingsBackgroundColor | null = null
 
 function currentLanHost(): string | undefined {
@@ -227,17 +230,67 @@ void app.whenReady().then(async () => {
   projectStore.enableSecretStorage(safeStorage)
   configureDiagnostics(() => projectService.projectStore.getSettings().system.logLevel)
   getSettingsBackgroundColor = themeColors.getSettingsBackgroundColor
-  projectsIpc.registerProjectsIpc()
+  const applyMcp = (settings: ReturnType<typeof projectService.projectStore.getSettings>) => {
+    void mcpController?.apply(settings.mcp)
+  }
+  projectsIpc.registerProjectsIpc(applyMcp)
   processIpc.registerProcessIpc()
   fsIpc.registerFsIpc()
   scaffoldIpc.registerScaffoldIpc()
   exportIpc.registerExportIpc()
-  settingsIpc.registerSettingsIpc()
+  settingsIpc.registerSettingsIpc(applyMcp)
   const collabIpc = await import('./ipc/collab.ipc')
   collabIpc.registerCollabIpc()
+  const [{ DraftRegistry }, { collaborationService }, { createMcpController }, { registerMcpIpc }] = await Promise.all([
+    import('./mcp/draftRegistry'),
+    import('./services/collabRuntime'),
+    import('./mcp/controller'),
+    import('./ipc/mcp.ipc')
+  ])
+  const currentContents = () => mainWindow?.webContents
+  const edits: NonNullable<import('./mcp/tools/common').StudioToolServices['edits']> = {
+    drafts: new DraftRegistry(currentContents),
+    writeFile: (root, file, content, beforeWrite) =>
+      collaborationService.writeFile(root, file, content, beforeWrite),
+    compileCheckpoints: new Map()
+  }
+  const configDir = projectStore.getConfigDir()
+  const appVersion = app.getVersion()
+  mcpController = createMcpController({
+    async start(settings) {
+      const [{ startMcpRuntime }, { createStudioServer }] = await Promise.all([
+        import('./mcp/runtime'),
+        import('./mcp/server')
+      ])
+      const runtime = await startMcpRuntime({
+        settings,
+        configDir,
+        appVersion,
+        createServer: (context) => createStudioServer(context, appVersion, {
+          projectStore: projectService.projectStore,
+          processManager: processService.processManager,
+          userData: app.getPath('userData'),
+          edits,
+          onCall(tool, projectId, ms, ok) {
+            diag('mcp-call', { tool, projectId, ms, ok })
+            mcpController?.recordCall()
+          }
+        })
+      })
+      if (runtime) diag('mcp-started', { port: runtime.port })
+      return runtime
+    },
+    notify(status) {
+      const contents = currentContents()
+      if (contents && !contents.isDestroyed()) contents.send('mcp:changed', status)
+    },
+    onError: (error) => diag('mcp-start-error', { message: (error as Error).message })
+  })
+  registerMcpIpc(mcpController, configDir, currentContents)
   const reportsIpc = await import('./ipc/reports.ipc')
   reportsIpc.registerReportsIpc()
   reportManager = (await import('./services/reportManager')).reportManager
+  applyMcp(projectStore.getSettings())
   await pidRegistry.reapOrphans()
   createWindow()
   appInitialized = true

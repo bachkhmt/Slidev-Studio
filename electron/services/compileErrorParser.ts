@@ -11,6 +11,10 @@ export class CompileErrorAggregator {
   private lines: string[] = []
   private byteLength = 0
 
+  get hasPendingError(): boolean {
+    return this.lines.length > 0
+  }
+
   push(line: string): CompileEvent[] {
     const clean = stripAnsi(line).replace(/\r/g, '')
     const events: CompileEvent[] = []

@@ -84,6 +84,13 @@ export interface AppSettings {
     nodePathOverride: string
     logLevel: 'error' | 'info' | 'debug'
   }
+  /** Local MCP server for coding agents (.claude/plans/mcp-server.md). Off by default. */
+  mcp: {
+    enabled: boolean
+    port: number
+    /** Write tools (update_slide, write_file, start_preview) need this on top of `enabled`. */
+    allowWrite: boolean
+  }
 }
 
 export type SettingsGroup = keyof Omit<AppSettings, 'settingsVersion'>
@@ -162,5 +169,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   system: {
     nodePathOverride: '',
     logLevel: 'info'
+  },
+  mcp: {
+    enabled: false,
+    port: 47821,
+    allowWrite: false
   }
 }

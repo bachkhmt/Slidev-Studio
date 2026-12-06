@@ -56,6 +56,18 @@ export interface ExportBatchResult {
 }
 
 export interface ElectronAPI {
+  mcp?: {
+    status(): Promise<import('../shared/mcp').McpStatus>
+    rotateToken(): Promise<void>
+    config(): Promise<import('../shared/mcp').McpClientConfig>
+    onChange(callback: (status: import('../shared/mcp').McpStatus) => void): () => void
+  }
+  documents?: {
+    state(path: string, dirty: boolean, revision: number): void
+    draftResult(id: string, text: string | null): void
+    onGetDraft(callback: (request: { id: string; paths: string[] }) => void): () => void
+    onExternalWrite(callback: (paths: string[]) => void): () => void
+  }
   reports: import('../shared/reports').ReportsAPI
   lifecycle: {
     onPrepareClose: (callback: (request: import('../shared/documents').PrepareCloseRequest) => void) => () => void
@@ -129,7 +141,9 @@ export interface ElectronAPI {
     create: (file: string, directory: boolean) => Promise<void>
     rename: (file: string, destination: string) => Promise<void>
     trash: (file: string) => Promise<void>
-    onChanged: (callback: (change: { root: string; path: string }) => void) => () => void
+    onChanged: (callback: (change: { root: string; path: string; paths?: string[] }) => void) => () => void
+    watchDocuments: (paths: string[]) => Promise<void>
+    onDocumentsChanged: (callback: (change: { paths: string[] }) => void) => () => void
     readFileSafe: (
       filePath: string
     ) => Promise<{ kind: 'text' | 'binary' | 'too-large'; size: number; content?: string }>
@@ -137,7 +151,11 @@ export interface ElectronAPI {
     listDirectory: (rootPath: string) => Promise<FileNode[]>
     statFile: (filePath: string) => Promise<import('../shared/documents').FileStamp>
     readFile: (filePath: string) => Promise<string>
-    writeFile: (filePath: string, content: string) => Promise<boolean>
+    writeFile: (
+      filePath: string,
+      content: string,
+      expectedStamp?: import('../shared/documents').FileStamp
+    ) => Promise<import('../shared/documents').FileStamp>
     listTree: (rootPath: string) => Promise<FileNode[]>
     showInFolder: (fullPath: string) => Promise<void>
   }

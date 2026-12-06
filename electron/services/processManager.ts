@@ -23,6 +23,12 @@ import { patchTwoslashFloatingVue } from '../utils/slidevCompatibility'
 import { StartQueue } from './startQueue'
 
 export type ProcessStatusType = 'idle' | 'queued' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
+export interface PreviewStartOptions {
+  force?: boolean
+  allowInstall?: boolean
+}
+type CompileUpdate = { type: 'ok' | 'error'; seq: number; summary?: string }
+const COMPILE_SETTLE_MS = 500
 export interface ProcessLogLine {
   text: string
   type: 'stdout' | 'stderr'
@@ -92,7 +98,11 @@ export class ProcessManager {
   private pendingLogBatches = new Map<string, ProcessLogLine[]>()
   private logSequence = new Map<string, number>()
   private compileErrors = new Map<string, CompileErrorAggregator>()
-  private compileErrorActive = new Set<string>()
+  private compileBatches = new Map<string, { events: CompileEvent[]; timer: NodeJS.Timeout }>()
+  private compileErrorActive = new Map<string, Extract<CompileEvent, { type: 'error' }>[]>()
+  private compileUpdates = new Map<string, CompileUpdate>()
+  private compileListeners = new Map<string, Set<(event: CompileUpdate) => void>>()
+  private compileSequence = 0
   private pendingTrust = new Map<
     string,
     (result: { approved: boolean; ignoreScripts: boolean; choice: 'once' | 'remember' | 'cancel' }) => void
@@ -171,16 +181,31 @@ export class ProcessManager {
     if (lines.length) this.send('process:log-batch', { projectId, lines })
   }
 
-  private emitCompileEvents(projectId: string, events: CompileEvent[], instance?: ProcessInstance): void {
-    for (const event of events) {
-      if (event.type === 'error') {
-        this.compileErrorActive.add(projectId)
-        this.send('process:compile-error', { projectId, ...event, message: event.summary })
-      } else {
-        if (this.compileErrorActive.delete(projectId)) this.send('process:compile-ok', { projectId })
-        if (instance) instance.error = undefined
-      }
+  private settleCompile(projectId: string, instance: ProcessInstance, allowSuccess: boolean): void {
+    if (this.instances.get(projectId) !== instance) return
+    const batch = this.compileBatches.get(projectId)
+    clearTimeout(batch?.timer)
+    this.compileBatches.delete(projectId)
+    const events = [...(batch?.events ?? []), ...(this.compileErrors.get(projectId)?.flush() ?? [])]
+    const errors = events.filter((event) => event.type === 'error')
+    const verdictError = errors.find((event) => event.file) ?? errors[0]
+    for (const event of errors) {
+      const open = this.compileErrorActive.get(projectId) ?? []
+      const other = open.filter(({ file, line, slideNo }) =>
+        file !== event.file || line !== event.line || slideNo !== event.slideNo
+      )
+      this.compileErrorActive.set(projectId, [...other.slice(-19), event])
+      this.send('process:compile-error', { projectId, ...event, message: event.summary })
     }
+    if (!verdictError) {
+      if (!allowSuccess || !events.some((event) => event.type === 'ok')) return
+      if (this.compileErrorActive.delete(projectId)) this.send('process:compile-ok', { projectId })
+      instance.error = undefined
+    }
+    const seq = ++this.compileSequence
+    const update: CompileUpdate = verdictError ? { type: 'error', seq, summary: verdictError.summary } : { type: 'ok', seq }
+    this.compileUpdates.set(projectId, update)
+    for (const listener of this.compileListeners.get(projectId) ?? []) listener(update)
   }
 
   public requestInstallTrust(
@@ -287,11 +312,19 @@ export class ProcessManager {
   }
 
   private emitCompileLine(projectId: string, line: string, instance: ProcessInstance): void {
+    if (this.instances.get(projectId) !== instance) return
     const aggregator = this.compileErrors.get(projectId)
-    if (aggregator) this.emitCompileEvents(projectId, aggregator.push(line), instance)
+    if (!aggregator) return
+    const events = aggregator.push(line)
+    if (!events.length && !aggregator.hasPendingError) return
+    const batch = this.compileBatches.get(projectId)
+    clearTimeout(batch?.timer)
+    const timer = setTimeout(() => this.settleCompile(projectId, instance, true), COMPILE_SETTLE_MS)
+    timer.unref()
+    this.compileBatches.set(projectId, { events: [...(batch?.events ?? []), ...events], timer })
   }
 
-  private async verifyTheme(projectId: string, instance: ProcessInstance): Promise<void> {
+  private async verifyTheme(projectId: string, instance: ProcessInstance, allowInstall: boolean): Promise<void> {
     const entryPath = path.join(instance.projectPath, instance.entryFile)
     const entryText = await fs.readFile(entryPath, 'utf8')
     const theme = readTheme(entryText)
@@ -301,7 +334,7 @@ export class ProcessManager {
     if (!result.ok && result.reason === 'path-missing')
       throw new Error(`Không tìm thấy theme theo đường dẫn ${resolved.kind === 'path' ? resolved.path : theme}.`)
     if (!result.ok && result.reason === 'missing') {
-      if (!projectStore.getSettings().server.autoInstallDeps) {
+      if (!allowInstall || !projectStore.getSettings().server.autoInstallDeps) {
         throw new Error(
           `Theme ${resolved.kind === 'package' ? resolved.name : theme} chưa được cài. Hãy chạy lệnh cài package theme trong thư mục dự án.`
         )
@@ -336,12 +369,53 @@ export class ProcessManager {
     return [...(this.instances.get(projectId)?.logs || [])]
   }
 
+  public getCompileErrors(projectId: string): Omit<Extract<CompileEvent, { type: 'error' }>, 'type' | 'raw' | 'column'>[] {
+    return (this.compileErrorActive.get(projectId) ?? []).map(({ file, line, slideNo, summary }) => ({
+      file, line, slideNo, summary
+    }))
+  }
+
+  public captureCompileCheckpoint(projectId: string): number {
+    const instance = this.instances.get(projectId)
+    if (instance) this.settleCompile(projectId, instance, false)
+    return this.compileUpdates.get(projectId)?.seq ?? 0
+  }
+
+  public waitForCompile(projectId: string, after: number, signal: AbortSignal): Promise<CompileUpdate> {
+    if (signal.aborted) return Promise.reject(signal.reason)
+    const latest = this.compileUpdates.get(projectId)
+    if (latest && latest.seq > after) return Promise.resolve(latest)
+    return new Promise((resolve, reject) => {
+      const listeners = this.compileListeners.get(projectId) ?? new Set<(event: CompileUpdate) => void>()
+      const settle = () => {
+        signal.removeEventListener('abort', abort)
+        listeners.delete(receive)
+        if (listeners.size === 0) this.compileListeners.delete(projectId)
+      }
+      const abort = () => {
+        settle()
+        reject(signal.reason)
+      }
+      const receive = (update: CompileUpdate) => {
+        if (update.seq <= after) return
+        settle()
+        resolve(update)
+      }
+      listeners.add(receive)
+      this.compileListeners.set(projectId, listeners)
+      signal.addEventListener('abort', abort, { once: true })
+    })
+  }
+
   public release(projectId: string): void {
     const instance = this.instances.get(projectId)
     if (instance?.pid || this.pendingStarts.has(projectId)) return
     this.instances.delete(projectId)
+    clearTimeout(this.compileBatches.get(projectId)?.timer)
+    this.compileBatches.delete(projectId)
     this.compileErrors.delete(projectId)
     this.compileErrorActive.delete(projectId)
+    this.compileUpdates.delete(projectId)
     clearTimeout(this.logFlushTimers.get(projectId))
     this.logFlushTimers.delete(projectId)
     this.pendingLogBatches.delete(projectId)
@@ -360,7 +434,7 @@ export class ProcessManager {
     projectId: string,
     projectPath: string,
     entryFile: string,
-    options: { force?: boolean } = {}
+    options: PreviewStartOptions = {}
   ): Promise<StartResult> {
     const pending = this.pendingStarts.get(projectId)
     if (pending) {
@@ -381,7 +455,7 @@ export class ProcessManager {
     projectId: string,
     projectPath: string,
     entryFile: string,
-    options: { force?: boolean } = {}
+    options: PreviewStartOptions = {}
   ): Promise<StartResult> {
     const existing = this.instances.get(projectId)
     if (
@@ -424,7 +498,7 @@ export class ProcessManager {
       await this.slots.acquire(`${projectId}:${generation}`, instance.abortController.signal)
       instance.trust = await this.requestInstallTrust(
         projectId,
-        `Chạy Slidev: ${entryFile} (cài dependencies nếu cần)`,
+        `Chạy Slidev: ${entryFile}${options.allowInstall === false ? '' : ' (cài dependencies nếu cần)'}`,
         instance.abortController.signal
       )
       if (!instance.trust.approved) throw new Error('Đã huỷ chạy dự án chưa tin cậy.')
@@ -437,7 +511,7 @@ export class ProcessManager {
       const cliPackage = path.join(projectPath, 'node_modules', '@slidev', 'cli', 'package.json')
       const dependenciesInstalled = fs.existsSync(localBin) || fs.existsSync(cliPackage)
       if (!dependenciesInstalled) {
-        if (!server.autoInstallDeps) {
+        if (options.allowInstall === false || !server.autoInstallDeps) {
           throw new Error(
             'Dự án chưa cài Slidev CLI. Bật tự động cài dependencies hoặc chạy package manager install rồi thử lại.'
           )
@@ -456,9 +530,9 @@ export class ProcessManager {
         await this.runInstall(projectId, instance, ['install'], 'Cài dependencies', `${server.packageManager} install`)
       }
 
-      await this.verifyTheme(projectId, instance)
+      await this.verifyTheme(projectId, instance, options.allowInstall !== false)
 
-      const twoslashPatch = patchTwoslashFloatingVue(projectPath)
+      const twoslashPatch = options.allowInstall === false ? undefined : patchTwoslashFloatingVue(projectPath)
       if (twoslashPatch === 'patched') {
         this.emitLog(projectId, '[Slidev Studio] Đã áp dụng bản vá tương thích FloatingVue cho Twoslash.')
       } else if (twoslashPatch === 'unsupported') {
@@ -498,9 +572,12 @@ export class ProcessManager {
           )
         this.emitLog(projectId, `[Slidev Studio] Đã giữ cổng ${port}. Đang khởi chạy tiến trình Slidev...`)
 
+        const extraArgs = this.splitArgs(server.extraArgs)
+        const hasLogLevel = extraArgs.some((arg) => arg === '--log' || arg.startsWith('--log='))
         const args = [
           ...runner.prefixArgs,
-          ...this.splitArgs(server.extraArgs),
+          ...extraArgs,
+          ...(hasLogLevel ? [] : ['--log', 'info']),
           entryFile,
           '--port',
           String(port),
@@ -539,12 +616,6 @@ export class ProcessManager {
             if (!line.trim()) continue
             output = `${output}${line}\n`.slice(-12000)
             this.emitLog(projectId, line, type)
-            if (
-              type === 'stdout' &&
-              /hmr update|page reload|hmr invalidate|program reload|server restarted/i.test(line) &&
-              generation === instance.generation
-            )
-              instance.error = undefined
           }
         }
         let exitedResolve!: (result: ExitResult) => void
@@ -560,8 +631,7 @@ export class ProcessManager {
         void child.once('exit', (code, signal) => {
           if (stdoutBuffer.trim()) consumeOutput('stdout', '\n')
           if (stderrBuffer.trim()) consumeOutput('stderr', '\n')
-          const aggregator = this.compileErrors.get(projectId)
-          if (aggregator) this.emitCompileEvents(projectId, aggregator.flush(), instance)
+          this.settleCompile(projectId, instance, false)
           exitedResolve({ code, signal })
           diag('child-exit', {
             projectId,
@@ -703,8 +773,7 @@ export class ProcessManager {
     })
     instance.status = 'stopped'
     instance.error = undefined
-    const compileAggregator = this.compileErrors.get(projectId)
-    if (compileAggregator) this.emitCompileEvents(projectId, compileAggregator.flush(), instance)
+    this.settleCompile(projectId, instance, false)
     this.compileErrors.delete(projectId)
     this.compileErrorActive.delete(projectId)
     instance.abortController.abort()
@@ -747,10 +816,10 @@ export class ProcessManager {
     return true
   }
 
-  public async restart(projectId: string, projectPath: string, entryFile: string): Promise<StartResult> {
+  public async restart(projectId: string, projectPath: string, entryFile: string, options?: PreviewStartOptions): Promise<StartResult> {
     await this.stop(projectId, 'restart')
     this.pendingStarts.delete(projectId)
-    return this.start(projectId, projectPath, entryFile)
+    return this.start(projectId, projectPath, entryFile, options)
   }
 
   public async recompile(projectId: string, projectPath: string, entryFile: string): Promise<StartResult> {

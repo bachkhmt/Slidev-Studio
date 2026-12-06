@@ -112,11 +112,18 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
     }
   }, [filePath, readOnly, reloadToken, active, markdownReport])
   useEffect(() => {
+    // Reload a clean document that changed on disk, or flag a conflict on a dirty one.
+    // The 2 s poll backs up the file watcher, which can miss events (network drives, editors that replace files).
     const refresh = () => {
-      if (latest.current.filePath && latest.current.active !== false) void documents.load(latest.current.filePath)
+      if (latest.current.filePath && latest.current.active !== false && document.visibilityState !== 'hidden')
+        void documents.checkDisk(latest.current.filePath).catch(() => {})
     }
     window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
+    const poll = setInterval(refresh, 2000)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      clearInterval(poll)
+    }
   }, [])
   useEffect(() => {
     onDirtyChange?.(isDirty)
@@ -349,6 +356,28 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
           )}
         </span>
         <div className="flex items-center gap-2">
+          {doc.conflict && (
+            <span role="alert" className="flex items-center gap-1.5 text-amber-300">
+              <span title="Một chương trình khác (ví dụ agent) đã sửa tệp này trong lúc bạn đang sửa. Bản nháp chưa được ghi.">
+                Tệp đã đổi bên ngoài
+              </span>
+              <button
+                onClick={() => void documents.resolveConflict(filePath, 'mine').catch(() => {})}
+                disabled={readOnly || interactionLocked}
+                title="Ghi bản nháp của bạn đè lên thay đổi bên ngoài"
+                className="rounded bg-slate-800 px-2 py-0.5 disabled:opacity-40"
+              >
+                Giữ bản của tôi
+              </button>
+              <button
+                onClick={() => void documents.resolveConflict(filePath, 'disk').catch(() => {})}
+                title="Bỏ bản nháp và tải phiên bản hiện có trên đĩa"
+                className="rounded bg-slate-800 px-2 py-0.5"
+              >
+                Lấy bản trên đĩa
+              </button>
+            </span>
+          )}
           {doc.guard && (
             <span className="text-amber-300" title={doc.guard.reason}>
               Tạm dừng tự lưu · dòng {doc.guard.line}
@@ -364,7 +393,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
           {!isDirty && !doc.loading && <span className="text-emerald-400">Đã lưu</span>}
           <button
             onClick={save}
-            disabled={readOnly || interactionLocked || !isDirty || doc.loading}
+            disabled={readOnly || interactionLocked || !isDirty || doc.loading || !!doc.conflict}
             title="Lưu thủ công (Cmd+S / Ctrl+S)"
             className="rounded bg-slate-800 px-2.5 py-1 disabled:opacity-40"
           >
