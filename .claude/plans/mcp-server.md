@@ -225,7 +225,22 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
      - So sánh không phân biệt hoa thường trên darwin và win32.
      - Có 25 test trong `tests/mcpProjectPath.test.ts`.
      - Hàm thuần, không import Electron. **Người gọi phải tự lấy `projectRoot` từ `projectStore.getProject(projectId)`**, và truyền `deniedRoots = [projectStore.getConfigDir(), app.getPath('userData')]`.
-   - **CÒN LẠI:** test A3, A6b, A9 → `host.ts`, `endpoint.ts`, settings `mcp`.
+   - **[XONG `2344008`] Settings `mcp: { enabled: false, port: 47821, allowWrite: false }`.**
+     - Sanitizer: chỉ nhận boolean thật; port là số nguyên trong khoảng 1024–65535.
+     - Settings có panel "Agent (MCP)" tối thiểu. Đoạn config mẫu và nút xoay token thuộc bước 7.
+     - Test: `tests/mcpSettings.test.ts`.
+   - **[XONG `419af91`] `electron/mcp/endpoint.ts`.**
+     - `publishEndpoint({ configDir, port, appVersion })` ghi `<configDir>/mcp/endpoint.json` (mode 0600, qua file tạm cũng 0600) gồm `{ url, healthUrl, token, instanceId, pid, appVersion, protocol: 1 }`. Token 256 bit và instanceId được tạo mới ở mỗi lần gọi.
+     - `removeEndpoint` chỉ xoá file nếu instanceId khớp.
+     - `tokenMatches(token, authorizationHeader)` so sánh bằng `timingSafeEqual`.
+     - Test: `tests/mcpEndpoint.test.ts`.
+   - **CÒN LẠI, bắt đầu từ đây:**
+     - Cài `@modelcontextprotocol/sdk` và `zod`.
+     - Viết test A3, A6b trước (`tests/mcpHost.test.ts`, HTTP thật trên port 0), rồi code `electron/mcp/host.ts`: `createMcpHost({ token, allowWrite, registerTools })` trả về `{ listen(port), close() }`.
+     - Thứ tự kiểm tra request: path và method (chỉ `POST /mcp`, cùng `GET /mcp/health` không cần token và chỉ trả về `{ instanceId }`; các trường hợp khác 404/405) → `Host` phải là `127.0.0.1:<port>` hoặc `localhost:<port>` → có `Origin` thì 403 → `tokenMatches` (sai thì 401) → body > 2 MB thì 413 → quá 4 request đồng thời thì 503 `BUSY`.
+     - Mỗi request tạo mới `McpServer` và `StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })`.
+     - Sau đó viết `electron/ipc/mcp.ipc.ts` và nối vào `main.ts`: khởi động sau khi đăng ký IPC, chỉ khi `settings.mcp.enabled` (A9); port bận thì dùng `get-port`; gọi `publishEndpoint`; khi thoát, đóng server và gọi `removeEndpoint` trong `closeCoordinator` trước `processManager.stopAll`.
+     - `deniedRoots` cho `resolveProjectPath` là `[projectStore.getConfigDir(), app.getPath('userData')]`.
 3. Các tool pha 1 cùng getter compile error trong `processManager` (A5).
 4. Shim và đóng gói (A7, A8); kiểm tra trên bản `electron-builder --dir` đã đóng gói.
 5. `PreviewCapture` (A10).
