@@ -25,6 +25,7 @@ describe('MCP read tools over the SDK', () => {
   let allowWrite: boolean
   let dirty: boolean
   let compileSeq: number
+  let readTimeoutMs: number | undefined
   const getLogs = vi.fn()
   const onCall = vi.fn()
   const externalWrite = vi.fn()
@@ -50,11 +51,16 @@ describe('MCP read tools over the SDK', () => {
       writeFile(path.join(userData, 'settings.json'), 'secret'),
       writeFile(path.join(base, 'other', 'slides.md'), 'secret')
     ])
-    await symlink(path.join(base, 'other', 'slides.md'), path.join(root, 'outside.md'))
+    await symlink(
+      path.join(base, 'other'),
+      path.join(root, 'outside'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
     const project = { id: 'deck', name: 'Deck', path: root, entryFiles: ['slides.md'] }
     allowWrite = false
     dirty = false
     compileSeq = 11
+    readTimeoutMs = undefined
     externalWrite.mockReset()
     launch.mockReset().mockResolvedValue({ port: 3030, url: 'http://127.0.0.1:3030' })
     getLogs.mockReset().mockReturnValue([{ text: '\x1b[31merror\x1b[0m', seq: 2, type: 'stderr', time: '12:00' }])
@@ -88,7 +94,7 @@ describe('MCP read tools over the SDK', () => {
           },
           userData,
           onCall,
-          readTimeoutMs: 80
+          readTimeoutMs
         })
     })
     const port = await host.listen(0)
@@ -148,7 +154,7 @@ describe('MCP read tools over the SDK', () => {
       'sub/../slides.md',
       '../other/slides.md',
       path.join(root, 'slides.md'),
-      'outside.md',
+      'outside/slides.md',
       '.git/config',
       '.env.local',
       'config/mcp/endpoint.json',
@@ -165,7 +171,7 @@ describe('MCP read tools over the SDK', () => {
         value: { code: 'PATH_DENIED' }
       })
     }
-    for (const src of ['outside.md', 'config/mcp/endpoint.json', path.join(root, 'included.md')]) {
+    for (const src of ['outside/slides.md', 'config/mcp/endpoint.json', path.join(root, 'included.md')]) {
       await writeFile(path.join(root, 'slides.md'), `# First\n---\nsrc: ${src}\n---\n`)
       expect(await call('list_slides')).toMatchObject({ isError: true, value: { code: 'PATH_DENIED' } })
       expect(await call('read_slide', { slideNo: 2 })).toMatchObject({ isError: true, value: { code: 'PATH_DENIED' } })
@@ -207,8 +213,10 @@ describe('MCP read tools over the SDK', () => {
   })
 
   it('A6b: returns a coded timeout and still serves the next tool call', async () => {
+    readTimeoutMs = 80
     getLogs.mockImplementationOnce(() => new Promise(() => {}))
     expect(await call('get_logs')).toMatchObject({ isError: true, value: { code: 'TIMEOUT' } })
+    readTimeoutMs = undefined
     expect((await call('get_status')).value.status).toBe('running')
   })
 
@@ -248,13 +256,12 @@ describe('MCP read tools over the SDK', () => {
     const file = path.join(root, 'slides.md')
     await writeFile(file, before)
     allowWrite = true
-    expect(
-      await call('update_slide', {
-        slideNo: 2,
-        content: '---\nlayout: cover\n---\n# New Two\n',
-        expectedHash: hash(before)
-      })
-    ).toMatchObject({ isError: false })
+    const result = await call('update_slide', {
+      slideNo: 2,
+      content: '---\nlayout: cover\n---\n# New Two\n',
+      expectedHash: hash(before)
+    })
+    expect(result.isError, JSON.stringify(result.value)).toBe(false)
     expect(await readFile(file, 'utf8')).toBe(
       before.replace('layout: center', 'layout: cover').replace('# Two', '# New Two')
     )
@@ -279,9 +286,8 @@ describe('MCP read tools over the SDK', () => {
     const file = path.join(root, 'slides.md')
     await writeFile(file, before)
     allowWrite = true
-    expect(await call('update_slide', { slideNo: 2, content: replacement, expectedHash: hash(before) })).toMatchObject({
-      isError: false
-    })
+    const result = await call('update_slide', { slideNo: 2, content: replacement, expectedHash: hash(before) })
+    expect(result.isError, JSON.stringify(result.value)).toBe(false)
     expect(await readFile(file, 'utf8')).toBe(prefix + expected + suffix)
     expect(await readFile(path.join(root, 'included.md'), 'utf8')).toBe(external)
   })
@@ -329,7 +335,7 @@ describe('MCP read tools over the SDK', () => {
 
   it('uses the registered preview entry and never invokes the process for a denied path', async () => {
     allowWrite = true
-    expect(await call('start_preview', { entryFile: 'outside.md' })).toMatchObject({
+    expect(await call('start_preview', { entryFile: 'outside/slides.md' })).toMatchObject({
       isError: true,
       value: { code: 'PATH_DENIED' }
     })

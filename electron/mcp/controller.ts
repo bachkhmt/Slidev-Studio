@@ -5,7 +5,7 @@ import type { McpRuntime } from './runtime'
 type Settings = AppSettings['mcp']
 
 export function createMcpController(options: {
-  start(settings: Settings): Promise<McpRuntime | null>
+  start(settings: Settings, onClientConnected: () => void): Promise<McpRuntime | null>
   notify(status: McpStatus): void
   onError?(error: unknown): void
 }) {
@@ -24,7 +24,17 @@ export function createMcpController(options: {
   }
 
   function getStatus(): McpStatus {
-    return { running: runtime !== null, port: runtime?.port ?? null, lastCallAt, failed }
+    return {
+      running: runtime !== null,
+      port: runtime?.port ?? null,
+      lastConnectedAt: runtime?.lastConnectedAt ?? null,
+      lastCallAt,
+      failed
+    }
+  }
+
+  function notify() {
+    options.notify(getStatus())
   }
 
   async function clear() {
@@ -39,7 +49,7 @@ export function createMcpController(options: {
     recordCall() {
       if (!runtime) return
       lastCallAt = Date.now()
-      options.notify(getStatus())
+      notify()
     },
     apply(settings: Settings) {
       if (closed) return Promise.resolve()
@@ -52,7 +62,7 @@ export function createMcpController(options: {
           if (closed) return
           if (!runtime && desired.enabled) {
             preferredPort = desired.port
-            runtime = await options.start({ ...desired, allowWrite: false })
+            runtime = await options.start({ ...desired, allowWrite: false }, notify)
           }
           if (closed || !desired.enabled || (runtime && desired.port !== preferredPort)) await clear()
           else runtime?.setAllowWrite(desired.allowWrite)
@@ -61,7 +71,7 @@ export function createMcpController(options: {
           options.onError?.(error)
           failed = true
         }
-        options.notify(getStatus())
+        notify()
       })
     },
     rotateToken() {

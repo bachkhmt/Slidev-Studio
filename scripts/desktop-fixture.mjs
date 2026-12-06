@@ -9,6 +9,7 @@ export async function launchFixture({
   offline = false,
   entry = path.resolve('out/main/index.js'),
   executablePath,
+  appVersion,
   environment = {}
 } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-e2e-'))
@@ -65,6 +66,15 @@ export async function launchFixture({
     })
   )
   const wrapper = path.join(root, 'launch.cjs')
+  let entryArg = wrapper
+  if (!executablePath && appVersion) {
+    // The Electron wrapper otherwise uses Electron's version for app.getVersion().
+    await fs.writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'slidev-studio', version: appVersion, main: 'launch.cjs' })
+    )
+    entryArg = root
+  }
   await fs.writeFile(
     wrapper,
     `const {app,session}=require('electron'); globalThis.__studioTestImport=(url)=>import(url); require('node:os').homedir=()=>${JSON.stringify(home)}; app.setPath('userData',${JSON.stringify(path.join(root, 'profile'))}); ${offline ? `app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest((d,cb)=>{let u=new URL(d.url);cb({cancel:['http:','https:'].includes(u.protocol)&&!['localhost','127.0.0.1','[::1]'].includes(u.hostname)})}));` : ''} import(${JSON.stringify(pathToFileURL(entry).href)});`
@@ -72,7 +82,7 @@ export async function launchFixture({
   const started = performance.now()
   const app = await _electron.launch({
     ...(executablePath ? { executablePath } : {}),
-    args: executablePath ? [`--user-data-dir=${path.join(root, 'profile')}`] : [wrapper],
+    args: executablePath ? [`--user-data-dir=${path.join(root, 'profile')}`] : [entryArg],
     env: {
       ...process.env,
       ...gitEnv,

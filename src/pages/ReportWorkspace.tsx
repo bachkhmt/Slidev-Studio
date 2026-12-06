@@ -5,6 +5,7 @@ import api, { type FileNode } from '../ipc-client'
 import { WorkspaceTabs } from '../components/WorkspaceTabs'
 import { FileTree } from '../components/FileTree'
 import { PdfPreview } from '../components/PdfPreview'
+import { McpConnectButton } from '../components/McpConnectButton'
 import { documents } from '../state/documents'
 import { useSettings } from '../settings/SettingsContext'
 import type { CompilerInfo, ReportSnapshot } from '../../shared/reports'
@@ -207,6 +208,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}{isMarkdown ? 'Lưu & cập nhật PDF' : 'Lưu & biên dịch'}
           </button>
+          <McpConnectButton />
           {snapshot.state === 'compiling' && (
             <button
               onClick={() => void api.reports.cancel(project.id).catch((error) => setActionError(error.message))}
