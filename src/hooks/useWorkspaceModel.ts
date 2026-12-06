@@ -13,6 +13,7 @@ import type { PreviewPaneHandle } from '../components/PreviewPane'
 import type { ProjectWorkspaceProps } from '../pages/ProjectWorkspace'
 
 export function useWorkspaceModel({
+  visible = true,
   openTabs,
   activeTabId,
   onSelectTab,
@@ -52,7 +53,6 @@ export function useWorkspaceModel({
   const relativeEditorFile =
     selectedTab?.activeFilePath?.replace(/\\/g, '/').slice((projectPath?.replace(/\\/g, '/').length || 0) + 1) || ''
   const editorReadOnly =
-    collabBusy ||
     collabStatus === undefined ||
     (!!collabStatus &&
       (!assignedSection ||
@@ -125,6 +125,8 @@ export function useWorkspaceModel({
   }
 
   return {
+    visible,
+    collabBusy,
     currentTab,
     openTabs,
     activeTabId,

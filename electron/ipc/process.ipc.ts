@@ -16,6 +16,8 @@ function validateProject(projectId: string, projectPath: string, entryFile: stri
 
 export function registerProcessIpc(): void {
   ipcMain.handle('process:setActiveProject', (_event, id: string) => processManager.setActiveProject(id))
+  ipcMain.handle('process:release', (_event, id: string) => processManager.release(id))
+  ipcMain.handle('process:prioritize', (_event, id: string) => processManager.prioritize(id))
   ipcMain.handle(
     'process:start',
     async (

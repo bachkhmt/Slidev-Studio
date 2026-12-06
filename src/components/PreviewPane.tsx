@@ -24,8 +24,10 @@ import {
 import { decidePreviewNavigation, presenterUrl, previewSuffix } from '../lib/previewNavigation'
 import { bump, isPreviewDebug, previewStats } from '../lib/previewDebug'
 
-interface PreviewPaneProps {
+export interface PreviewPaneProps {
   projectId: string
+  active?: boolean
+  onPositionChange?: (no: number) => void
   url?: string
   lanUrl?: string
   status: ProcessStatusType
@@ -55,6 +57,8 @@ export const PreviewPane = React.memo(
     (
       {
         projectId,
+        active = true,
+        onPositionChange,
         url,
         lanUrl,
         status,
@@ -99,8 +103,8 @@ export const PreviewPane = React.memo(
         sourceJumpTrigger: settings.preview.sourceJump.trigger
       }
       const configKey = JSON.stringify(config)
-      const latestRef = useRef({ config, configKey, url, onSourceClick, onRestoreComplete })
-      latestRef.current = { config, configKey, url, onSourceClick, onRestoreComplete }
+      const latestRef = useRef({ config, configKey, url, active, onSourceClick, onRestoreComplete, onPositionChange })
+      latestRef.current = { config, configKey, url, active, onSourceClick, onRestoreComplete, onPositionChange }
 
       useEffect(() => {
         previewMemory.set(projectId, { slide: currentSlide.no, total: currentSlide.total, zoom: zoomFactor })
@@ -170,6 +174,7 @@ export const PreviewPane = React.memo(
                     ? payload.total
                     : Math.max(previous.total, payload.no)
               }))
+              if (event.channel === 'studio:slide-changed') latestRef.current.onPositionChange?.(payload.no)
             }
           } else if (event.channel === 'studio:source-click') {
             const valid = validateSourceClickPayload(payload)
@@ -199,6 +204,8 @@ export const PreviewPane = React.memo(
         const onReady = () => {
           domReadyRef.current = true
           sendSettingsToGuest()
+          guest.setAudioMuted(!latestRef.current.active)
+          guest.send('studio:visibility', latestRef.current.active)
         }
         const onDestroyed = () => {
           domReadyRef.current = false
@@ -265,6 +272,16 @@ export const PreviewPane = React.memo(
       useEffect(() => {
         sendSettingsToGuest()
       }, [configKey, guest, sendSettingsToGuest])
+      useEffect(() => {
+        try {
+          if (domReadyRef.current && guest) {
+            guest.setAudioMuted(!active)
+            guest.send('studio:visibility', active)
+          }
+        } catch {
+          /* Guest is navigating. */
+        }
+      }, [active, guest])
       useEffect(() => {
         if (status === 'starting' && !settings.preview.restoreSlideAfterRestart)
           setCurrentSlide((value) => ({ ...value, no: 1 }))

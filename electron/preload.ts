@@ -1,6 +1,32 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 
 const api = {
+  reports: {
+    compiler: () => ipcRenderer.invoke('reports:compiler'),
+    installCompiler: () => ipcRenderer.invoke('reports:installCompiler'),
+    status: (id: string) => ipcRenderer.invoke('reports:status', id),
+    compile: (id: string, entry: string) => ipcRenderer.invoke('reports:compile', id, entry),
+    cancel: (id: string) => ipcRenderer.invoke('reports:cancel', id),
+    readPdf: (id: string, entry: string, reference = false) => ipcRenderer.invoke('reports:readPdf', id, entry, reference),
+    exportPdf: (id: string, entry: string) => ipcRenderer.invoke('reports:exportPdf', id, entry),
+    onChange: (callback: (data: import('../shared/reports').ReportSnapshot) => void) => {
+      const listener = (_event: unknown, data: import('../shared/reports').ReportSnapshot) => callback(data)
+      ipcRenderer.on('reports:changed', listener)
+      return () => ipcRenderer.removeListener('reports:changed', listener)
+    }
+  },
+  lifecycle: {
+    onPrepareClose: (callback: (request: import('../shared/documents').PrepareCloseRequest) => void) => {
+      const listener = (_event: unknown, request: import('../shared/documents').PrepareCloseRequest) =>
+        callback(request)
+      ipcRenderer.on('lifecycle:prepareClose', listener)
+      return () => {
+        ipcRenderer.removeListener('lifecycle:prepareClose', listener)
+      }
+    },
+    prepared: (reply: import('../shared/documents').PrepareCloseReply) => ipcRenderer.send('lifecycle:prepared', reply),
+    confirmUnsaved: (files: string[], reason: string) => ipcRenderer.invoke('lifecycle:confirmUnsaved', files, reason)
+  },
   collab: {
     inspect: (id: string) => ipcRenderer.invoke('collab:inspect', id),
     selectSection: (id: string, section: string) => ipcRenderer.invoke('collab:selectSection', id, section),
@@ -40,6 +66,8 @@ const api = {
       ipcRenderer.on('process:trust-cancelled', listener)
       return () => ipcRenderer.removeListener('process:trust-cancelled', listener)
     },
+    release: (id: string) => ipcRenderer.invoke('process:release', id),
+    prioritize: (id: string) => ipcRenderer.invoke('process:prioritize', id),
     start: (projectId: string, projectPath: string, entryFile: string) =>
       ipcRenderer.invoke('process:start', projectId, projectPath, entryFile),
     stop: (projectId: string) => ipcRenderer.invoke('process:stop', projectId),
@@ -102,6 +130,8 @@ const api = {
     },
     readFileSafe: (filePath: string) => ipcRenderer.invoke('fs:readFileSafe', filePath),
     openExternal: (filePath: string) => ipcRenderer.invoke('fs:openExternal', filePath),
+    listDirectory: (path: string) => ipcRenderer.invoke('fs:listDirectory', path),
+    statFile: (path: string) => ipcRenderer.invoke('fs:statFile', path),
     readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath),
     writeFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:writeFile', filePath, content),
     listTree: (rootPath: string) => ipcRenderer.invoke('fs:listTree', rootPath),

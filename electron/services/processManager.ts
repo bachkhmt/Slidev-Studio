@@ -5,6 +5,7 @@ import fs from 'fs-extra'
 import path from 'path'
 import os from 'os'
 import { randomBytes } from 'crypto'
+import { execFileSync } from 'child_process'
 import { BrowserWindow } from 'electron'
 import { portAllocator } from './portFinder'
 import { waitForReady } from './waitForReady'
@@ -19,6 +20,7 @@ import { resolveSlidevRunner } from '../utils/slidevRunner'
 import { CompileErrorAggregator, type CompileEvent } from './compileErrorParser'
 import { checkThemeInstalled, isEngineCompatible, readTheme, themePackageName } from '../utils/themeResolver'
 import { patchTwoslashFloatingVue } from '../utils/slidevCompatibility'
+import { StartQueue } from './startQueue'
 
 export type ProcessStatusType = 'idle' | 'queued' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
 export interface ProcessLogLine {
@@ -50,7 +52,7 @@ type StartResult = { port: number; url: string; lanUrl?: string }
 type ExitResult = { code: number | null; signal: NodeJS.Signals | null }
 
 function waitForChildExit(child: ExecaChildProcess, timeoutMs: number): Promise<boolean> {
-  if (child.exitCode !== null && child.exitCode !== undefined) return Promise.resolve(true)
+  if ((child.exitCode !== null && child.exitCode !== undefined) || child.signalCode) return Promise.resolve(true)
   return new Promise((resolve) => {
     let done = false
     const finish = (exited: boolean) => {
@@ -81,6 +83,7 @@ export class ProcessManager {
   private slots = new ServerSlots(() => projectStore.getSettings().server.maxConcurrentServers)
   private idleTimers = new Map<string, NodeJS.Timeout>()
   private activeProjectId = ''
+  private startQueue = new StartQueue()
   private instances = new Map<string, ProcessInstance>()
   private pendingStarts = new Map<string, { entryFile: string; promise: Promise<StartResult> }>()
   private windows: BrowserWindow[] = []
@@ -333,6 +336,22 @@ export class ProcessManager {
     return [...(this.instances.get(projectId)?.logs || [])]
   }
 
+  public release(projectId: string): void {
+    const instance = this.instances.get(projectId)
+    if (instance?.pid || this.pendingStarts.has(projectId)) return
+    this.instances.delete(projectId)
+    this.compileErrors.delete(projectId)
+    this.compileErrorActive.delete(projectId)
+    clearTimeout(this.logFlushTimers.get(projectId))
+    this.logFlushTimers.delete(projectId)
+    this.pendingLogBatches.delete(projectId)
+    this.logSequence.delete(projectId)
+  }
+
+  public prioritize(projectId: string): void {
+    this.startQueue.prioritize(projectId)
+  }
+
   private getEnv(): NodeJS.ProcessEnv {
     return buildEnv(projectStore.getSettings())
   }
@@ -349,7 +368,7 @@ export class ProcessManager {
       return pending.promise.catch(() => undefined).then(() => this.start(projectId, projectPath, entryFile, options))
     }
 
-    const promise = this.startInternal(projectId, projectPath, entryFile, options)
+    const promise = this.startQueue.run(projectId, () => this.startInternal(projectId, projectPath, entryFile, options))
     this.pendingStarts.set(projectId, { entryFile, promise })
     const clear = () => {
       if (this.pendingStarts.get(projectId)?.promise === promise) this.pendingStarts.delete(projectId)
@@ -497,6 +516,7 @@ export class ProcessManager {
           cwd: projectPath,
           env: this.getEnv(),
           detached: server.keepServersOnQuit,
+          cleanup: !server.keepServersOnQuit,
           buffer: false,
           stdin: 'ignore',
           reject: false,
@@ -668,6 +688,7 @@ export class ProcessManager {
   }
 
   public async stop(projectId: string, reason = 'user'): Promise<boolean> {
+    this.startQueue.cancel(projectId)
     const instance = this.instances.get(projectId)
     if (!instance) return true
     const pid = instance.pid
@@ -756,6 +777,7 @@ export class ProcessManager {
   }
 
   public async stopAll(): Promise<void> {
+    for (const id of this.pendingStarts.keys()) this.startQueue.cancel(id)
     if (projectStore.getSettings().server.keepServersOnQuit) return
     await Promise.all([...this.instances.keys()].map((id) => this.stop(id, 'app-quit')))
     for (const projectId of [...this.logFlushTimers.keys()]) this.flushLogs(projectId)
@@ -768,9 +790,15 @@ export class ProcessManager {
       instance.abortController.abort()
       if (instance.pid) {
         try {
-          process.kill(instance.pid, 'SIGKILL')
+          if (process.platform === 'win32')
+            execFileSync('taskkill', ['/pid', String(instance.pid), '/T', '/F'], {
+              windowsHide: true,
+              stdio: 'ignore',
+              timeout: 5000
+            })
+          else process.kill(instance.pid, 'SIGKILL')
         } catch {
-          /* Best-effort on process exit. */
+          /* Best-effort on forced process exit. */
         }
       }
     }

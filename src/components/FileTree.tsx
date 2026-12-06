@@ -1,5 +1,5 @@
 import api from '../ipc-client'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   Folder,
   FolderOpen,
@@ -11,6 +11,7 @@ import {
   ChevronDown,
   RefreshCw
 } from 'lucide-react'
+import { VirtualRows } from './VirtualRows'
 import type { FileNode } from '../ipc-client'
 
 interface FileTreeProps {
@@ -40,104 +41,6 @@ function getFileIcon(name: string): React.ReactNode {
   return <File className="w-4 h-4 text-slate-400 shrink-0" />
 }
 
-const TreeNode: React.FC<{
-  node: FileNode
-  version: FileNode[]
-  onContext: (node: FileNode) => void
-  depth?: number
-  activeFilePath?: string
-  onSelectFile: (filePath: string) => void
-}> = ({ node, version, onContext, depth = 0, activeFilePath, onSelectFile }) => {
-  const [isOpen, setIsOpen] = useState(false)
-  const [children, setChildren] = useState<FileNode[]>([])
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!node.isDirectory || !isOpen) return
-    let cancelled = false
-    void api.fs
-      .listDir(node.path)
-      .then((value) => {
-        if (!cancelled) {
-          setChildren(value)
-          setError('')
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) setError(error.message)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [node.path, node.isDirectory, isOpen, version])
-
-  if (node.isDirectory) {
-    return (
-      <div>
-        <div
-          onContextMenu={(event) => {
-            event.preventDefault()
-            onContext(node)
-          }}
-          onClick={() => setIsOpen(!isOpen)}
-          style={{ paddingLeft: `${depth * 14 + 8}px` }}
-          className="flex items-center gap-1.5 py-1.5 pr-2 rounded-md hover:bg-slate-800/70 text-slate-300 hover:text-slate-100 cursor-pointer text-xs select-none transition-colors"
-        >
-          {isOpen ? (
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          )}
-          {isOpen ? (
-            <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />
-          ) : (
-            <Folder className="w-4 h-4 text-amber-400/80 shrink-0" />
-          )}
-          <span className="truncate font-medium">{node.name}</span>
-        </div>
-
-        {error && <p className="px-2 text-xs text-rose-400">{error}</p>}
-        {isOpen && (
-          <div>
-            {children.map((child) => (
-              <TreeNode
-                key={child.path}
-                node={child}
-                depth={depth + 1}
-                activeFilePath={activeFilePath}
-                onSelectFile={onSelectFile}
-                version={version}
-                onContext={onContext}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    )
-  }
-
-  const isActive = activeFilePath === node.path
-
-  return (
-    <div
-      onContextMenu={(event) => {
-        event.preventDefault()
-        onContext(node)
-      }}
-      onClick={() => onSelectFile(node.path)}
-      style={{ paddingLeft: `${depth * 14 + 20}px` }}
-      className={`flex items-center gap-2 py-1.5 pr-2 rounded-md cursor-pointer text-xs select-none transition-colors ${
-        isActive
-          ? 'bg-blue-600/20 text-blue-400 font-semibold border-l-2 border-blue-500'
-          : 'text-slate-300 hover:bg-slate-800/60 hover:text-slate-100'
-      }`}
-      title={node.path}
-    >
-      {getFileIcon(node.name)}
-      <span className="truncate">{node.name}</span>
-    </div>
-  )
-}
-
 export const FileTree = React.memo(
   ({ rootPath, nodes, activeFilePath, onSelectFile, onRefresh, flush, onRenamed }: FileTreeProps) => {
     const [target, setTarget] = useState<FileNode | null>(null)
@@ -145,13 +48,61 @@ export const FileTree = React.memo(
     const [name, setName] = useState('')
     const [error, setError] = useState('')
     const [busy, setBusy] = useState(false)
+    const [expanded, setExpanded] = useState<Set<string>>(new Set())
+    const [children, setChildren] = useState<Record<string, FileNode[]>>({})
+    const expandedRef = useRef(expanded)
+    expandedRef.current = expanded
+    const version = useRef(0)
+    useEffect(() => {
+      const requestVersion = ++version.current
+      const open = [...expandedRef.current]
+      void Promise.all(open.map((dir) => api.fs.listDir(dir).then((items) => [dir, items] as const, () => null))).then(
+        (loaded) => {
+          if (requestVersion !== version.current) return
+          const fresh = loaded.filter((entry): entry is readonly [string, FileNode[]] => !!entry)
+          setChildren(Object.fromEntries(fresh))
+          setExpanded(new Set(fresh.map(([dir]) => dir)))
+        }
+      )
+    }, [nodes])
+    const rows: Array<{ node: FileNode; depth: number }> = []
+    const walk = (items: FileNode[], depth: number) => {
+      for (const node of items) {
+        rows.push({ node, depth })
+        if (node.isDirectory && expanded.has(node.path)) walk(children[node.path] || [], depth + 1)
+      }
+    }
+    walk(nodes, 0)
+    const toggle = async (node: FileNode) => {
+      if (!node.isDirectory) {
+        onSelectFile(node.path)
+        return
+      }
+      if (expanded.has(node.path)) {
+        setExpanded((old) => {
+          const next = new Set(old)
+          next.delete(node.path)
+          return next
+        })
+        return
+      }
+      const requestVersion = version.current
+      try {
+        const loaded = await api.fs.listDir(node.path)
+        if (requestVersion !== version.current) return
+        setChildren((old) => ({ ...old, [node.path]: loaded }))
+        setExpanded((old) => new Set([...old, node.path]))
+        setError('')
+      } catch (error) {
+        setError((error as Error).message)
+      }
+    }
     const onContext = (node: FileNode) => {
       setTarget(node)
       setOperation(null)
       setName(node.name)
       setError('')
     }
-    const version = nodes
     const run = async () => {
       if (!target || !operation) return
       if (
@@ -256,20 +207,58 @@ export const FileTree = React.memo(
             )}
           </div>
         )}
-        <div className="flex-1 overflow-y-auto p-1 space-y-0.5">
+        {!target && error && (
+          <p role="alert" className="p-2 text-xs text-rose-400">
+            {error}
+          </p>
+        )}
+        <div className="flex-1 min-h-0 p-1">
           {nodes.length === 0 ? (
             <div className="p-4 text-center text-xs text-slate-500">Không có file nào</div>
           ) : (
-            nodes.map((node) => (
-              <TreeNode
-                key={node.path}
-                node={node}
-                activeFilePath={activeFilePath}
-                onSelectFile={onSelectFile}
-                version={version}
-                onContext={onContext}
-              />
-            ))
+            <VirtualRows
+              label="Tài nguyên dự án"
+              items={rows}
+              render={({ node, depth }) => {
+                const open = expanded.has(node.path)
+                return (
+                  <button
+                    aria-label={node.name}
+                    aria-expanded={node.isDirectory ? open : undefined}
+                    onClick={() => void toggle(node)}
+                    onContextMenu={(event) => {
+                      event.preventDefault()
+                      onContext(node)
+                    }}
+                    title={node.path}
+                    style={{ paddingLeft: depth * 14 + (node.isDirectory ? 8 : 20) }}
+                    className={`flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-xs select-none transition-colors ${
+                      activeFilePath === node.path
+                        ? 'bg-blue-600/20 text-blue-400 font-semibold'
+                        : 'text-slate-300 hover:bg-slate-800/60 hover:text-slate-100'
+                    }`}
+                  >
+                    {node.isDirectory ? (
+                      <>
+                        {open ? (
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        )}
+                        {open ? (
+                          <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />
+                        ) : (
+                          <Folder className="w-4 h-4 text-amber-400/80 shrink-0" />
+                        )}
+                      </>
+                    ) : (
+                      getFileIcon(node.name)
+                    )}
+                    <span className="truncate">{node.name}</span>
+                  </button>
+                )
+              }}
+            />
           )}
         </div>
       </div>

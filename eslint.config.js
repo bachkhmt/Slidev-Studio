@@ -4,7 +4,19 @@ import reactHooks from 'eslint-plugin-react-hooks'
 
 export default [
   {
-    ignores: ['node_modules/**', 'dist/**', 'out/**', 'build/**', 'electron/templates/**', 'plan/**']
+    ignores: [
+      'node_modules/**',
+      'dist/**',
+      'out/**',
+      'build/**',
+      'electron/templates/**',
+      'plan/**',
+      '.cache/**',
+      'reports/**',
+      'test-results/**',
+      'playwright-report/**',
+      'tests/fixtures/**'
+    ]
   },
   {
     files: ['**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}'],

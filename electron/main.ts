@@ -7,6 +7,7 @@ import os from 'os'
 import fixPath from 'fix-path'
 import { diag, configureDiagnostics, flushDiagnostics } from './utils/diag'
 import { resolvePreloadPath } from './utils/preloadPath'
+import { registerCloseCoordinator } from './services/closeCoordinator'
 
 // Allow isolated developer/runtime checks without sharing the normal app profile.
 if (process.env.SLIDEV_STUDIO_USER_DATA_DIR) {
@@ -17,11 +18,26 @@ if (process.env.SLIDEV_STUDIO_USER_DATA_DIR) {
 // Fix PATH for GUI launch on macOS
 fixPath()
 
+if (process.platform === 'win32') app.setAppUserModelId('com.slidev.studio')
+
 let mainWindow: BrowserWindow | null = null
 let focusOnReady = false
 let appInitialized = false
+const closeCoordinator = registerCloseCoordinator(async () => {
+  try {
+    await taskRegistry.cancelAll()
+    projectStore?.flushSync()
+    await processManager?.stopAll()
+    await reportManager?.stopAll()
+    await flushDiagnostics()
+  } catch (err) {
+    console.error('Error stopping processes before quit:', err)
+  }
+  app.exit(0)
+})
 let projectStore: typeof import('./services/projectStore').projectStore | null = null
 let processManager: typeof import('./services/processManager').processManager | null = null
+let reportManager: typeof import('./services/reportManager').reportManager | null = null
 let getSettingsBackgroundColor: typeof import('./services/themeColors').getSettingsBackgroundColor | null = null
 
 function currentLanHost(): string | undefined {
@@ -136,6 +152,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     title: 'Slidev Studio',
+    icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../build/icon.png'),
     backgroundColor: appBackgroundColor(),
     show: false,
     autoHideMenuBar: false,
@@ -149,6 +166,7 @@ function createWindow(): void {
   })
 
   processManager?.registerWindow(mainWindow)
+  closeCoordinator.attach(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show()
@@ -217,6 +235,9 @@ void app.whenReady().then(async () => {
   settingsIpc.registerSettingsIpc()
   const collabIpc = await import('./ipc/collab.ipc')
   collabIpc.registerCollabIpc()
+  const reportsIpc = await import('./ipc/reports.ipc')
+  reportsIpc.registerReportsIpc()
+  reportManager = (await import('./services/reportManager')).reportManager
   await pidRegistry.reapOrphans()
   createWindow()
   appInitialized = true
@@ -234,21 +255,10 @@ void app.whenReady().then(async () => {
 })
 
 // Clean up all running Slidev dev servers when app quits
-let isQuitting = false
-
-app.on('before-quit', async (e) => {
-  if (!isQuitting) {
+app.on('before-quit', (e) => {
+  if (!closeCoordinator.allowed) {
     e.preventDefault()
-    isQuitting = true
-    try {
-      await taskRegistry.cancelAll()
-      projectStore?.flushSync()
-      await processManager?.stopAll()
-      await flushDiagnostics()
-    } catch (err) {
-      console.error('Error stopping processes before quit:', err)
-    }
-    app.exit(0)
+    void closeCoordinator.quit(mainWindow)
   }
 })
 

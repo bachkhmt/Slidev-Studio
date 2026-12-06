@@ -3,7 +3,8 @@ import { WorkspaceToolbar } from './WorkspaceToolbar'
 import { WorkspaceTabBar } from './WorkspaceTabBar'
 import { FileTree } from './FileTree'
 import { EditorPane } from './EditorPane'
-import { PreviewPane } from './PreviewPane'
+import { PreviewPool } from './PreviewPool'
+import { isReportKind } from '../../shared/projectKinds'
 import { ProcessConsole } from './ProcessConsole'
 import { ExportDialog } from './ExportDialog'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -14,6 +15,8 @@ import type { useWorkspaceModel } from '../hooks/useWorkspaceModel'
 
 export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspaceModel> }) {
   const {
+    visible,
+    collabBusy,
     currentTab,
     openTabs,
     activeTabId,
@@ -196,7 +199,10 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
           <>
             <EditorPane
               ref={editorRef}
+              projectRoot={projectPath}
+              active={visible}
               readOnly={editorReadOnly}
+              interactionLocked={collabBusy}
               reloadToken={editorReload}
               filePath={currentTab.activeFilePath}
               settings={settings.editor}
@@ -211,8 +217,9 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
         preview={
           <>
             <ErrorBoundary label="Preview">
-              <PreviewPane
-                key={projectId}
+              <PreviewPool
+                tabs={openTabs.filter((tab) => !isReportKind(tab.project.kind))}
+                visible={visible}
                 projectId={projectId}
                 ref={previewRef}
                 url={currentTab.serverUrl}

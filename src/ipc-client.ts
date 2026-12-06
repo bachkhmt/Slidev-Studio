@@ -3,6 +3,15 @@ import { DEFAULT_SETTINGS } from '../shared/settings'
 
 // Safe fallback for window.api
 const api: ElectronAPI = (window as any).api || {
+  reports: {
+    compiler: async () => ({ available: false }),
+    installCompiler: async () => { throw new Error('API not available') },
+    status: async (id: string) => ({ projectId: id, state: 'idle', logs: [] }),
+    compile: async () => { throw new Error('API not available') },
+    cancel: async () => {}, readPdf: async () => null, exportPdf: async () => null,
+    onChange: () => () => {}
+  },
+  lifecycle: { onPrepareClose: () => () => {}, prepared: () => {}, confirmUnsaved: async () => 'cancel' },
   collab: {
     inspect: async () => null,
     account: async () => null,
@@ -64,6 +73,8 @@ const api: ElectronAPI = (window as any).api || {
   process: {
     setActiveProject: async () => {},
     onTrustCancelled: () => () => {},
+    release: async () => {},
+    prioritize: async () => {},
     start: async () => ({
       port: DEFAULT_SETTINGS.server.defaultPort,
       url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}`
@@ -97,6 +108,8 @@ const api: ElectronAPI = (window as any).api || {
     onChanged: () => () => {},
     readFileSafe: async () => ({ kind: 'text' as const, size: 0, content: '' }),
     openExternal: async () => '',
+    listDirectory: async () => [],
+    statFile: async () => ({ mtimeMs: 0, size: 0 }),
     readFile: async () => '',
     writeFile: async () => true,
     listTree: async () => [],

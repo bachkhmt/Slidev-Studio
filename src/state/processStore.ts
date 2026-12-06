@@ -11,15 +11,23 @@ export interface ProcessSnapshot {
 const EMPTY_SNAPSHOT: ProcessSnapshot = { status: null, logs: [] }
 
 export class ProcessStore {
-  private statusSnapshots = new Map<string, Pick<ProcessSnapshot, 'status' | 'compileError'>>()
   private statusListeners = new Map<string, Set<() => void>>()
   private logListeners = new Map<string, Set<() => void>>()
   private snapshots = new Map<string, ProcessSnapshot>()
+  private statusSnapshots = new Map<string, ProcessSnapshot>()
   private listeners = new Map<string, Set<() => void>>()
   private lastSeq = new Map<string, number>()
 
-  public getSnapshot = (projectId?: string): ProcessSnapshot =>
-    projectId ? this.snapshots.get(projectId) || EMPTY_SNAPSHOT : EMPTY_SNAPSHOT
+  public getSnapshot = (projectId?: string, includeLogs = true): ProcessSnapshot =>
+    projectId ? (includeLogs ? this.snapshots : this.statusSnapshots).get(projectId) || EMPTY_SNAPSHOT : EMPTY_SNAPSHOT
+
+  public release(projectId: string): void {
+    this.snapshots.delete(projectId)
+    this.statusSnapshots.delete(projectId)
+    this.lastSeq.delete(projectId)
+    for (const map of [this.statusListeners, this.logListeners, this.listeners])
+      for (const listener of map.get(projectId) || []) listener()
+  }
 
   public subscribe = (projectId: string | undefined, listener: () => void): (() => void) => {
     if (!projectId) return () => {}
@@ -108,7 +116,7 @@ export class ProcessStore {
     const previous = this.getSnapshot(projectId)
     this.snapshots.set(projectId, snapshot)
     if (previous.status !== snapshot.status || previous.compileError !== snapshot.compileError) {
-      this.statusSnapshots.set(projectId, { status: snapshot.status, compileError: snapshot.compileError })
+      this.statusSnapshots.set(projectId, { ...snapshot, logs: EMPTY_SNAPSHOT.logs })
       for (const listener of this.statusListeners.get(projectId) || []) listener()
     }
     if (previous.logs !== snapshot.logs) for (const listener of this.logListeners.get(projectId) || []) listener()
@@ -118,10 +126,10 @@ export class ProcessStore {
 
 export const processStore = new ProcessStore()
 
-export function useProcessSnapshot(projectId?: string): ProcessSnapshot {
+export function useProcessSnapshot(projectId?: string, includeLogs = true): ProcessSnapshot {
   return useSyncExternalStore(
     (listener) => processStore.subscribe(projectId, listener),
-    () => processStore.getSnapshot(projectId),
+    () => processStore.getSnapshot(projectId, includeLogs),
     () => EMPTY_SNAPSHOT
   )
 }

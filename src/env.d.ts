@@ -4,6 +4,7 @@ import type { AppSettings, DeepPartial, ExportFormat, ExportOptions, SettingsGro
 export type { AppSettings, ExportFormat, ExportOptions } from '../shared/settings'
 
 export interface ProjectItem {
+  kind?: 'slidev' | 'latex' | 'markdown-report'
   id: string
   name: string
   path: string
@@ -23,6 +24,7 @@ export interface FileNode {
 }
 
 export interface TemplateInfo {
+  kind?: 'slidev' | 'latex' | 'markdown-report'
   id: string
   name: string
   description: string
@@ -54,6 +56,12 @@ export interface ExportBatchResult {
 }
 
 export interface ElectronAPI {
+  reports: import('../shared/reports').ReportsAPI
+  lifecycle: {
+    onPrepareClose: (callback: (request: import('../shared/documents').PrepareCloseRequest) => void) => () => void
+    prepared: (reply: import('../shared/documents').PrepareCloseReply) => void
+    confirmUnsaved: (files: string[], reason: string) => Promise<import('../shared/documents').CloseChoice>
+  }
   collab: import('../shared/collab').CollaborationAPI
   projects: {
     unregister: (id: string) => Promise<boolean>
@@ -71,6 +79,8 @@ export interface ElectronAPI {
   process: {
     setActiveProject: (id: string) => Promise<void>
     onTrustCancelled: (callback: (request: { requestId: string }) => void) => () => void
+    release: (id: string) => Promise<void>
+    prioritize: (id: string) => Promise<void>
     start: (
       projectId: string,
       projectPath: string,
@@ -124,6 +134,8 @@ export interface ElectronAPI {
       filePath: string
     ) => Promise<{ kind: 'text' | 'binary' | 'too-large'; size: number; content?: string }>
     openExternal: (filePath: string) => Promise<string>
+    listDirectory: (rootPath: string) => Promise<FileNode[]>
+    statFile: (filePath: string) => Promise<import('../shared/documents').FileStamp>
     readFile: (filePath: string) => Promise<string>
     writeFile: (filePath: string, content: string) => Promise<boolean>
     listTree: (rootPath: string) => Promise<FileNode[]>

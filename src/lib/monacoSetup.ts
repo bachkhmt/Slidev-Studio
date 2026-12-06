@@ -2,6 +2,10 @@ import { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import 'monaco-editor/languages/definitions/markdown/register.js'
 import 'monaco-editor/languages/definitions/yaml/register.js'
+import 'monaco-editor/languages/definitions/typescript/register.js'
+import 'monaco-editor/languages/definitions/javascript/register.js'
+import 'monaco-editor/languages/definitions/css/register.js'
+import 'monaco-editor/languages/definitions/html/register.js'
 import 'monaco-editor/language/json/monaco.contribution'
 import 'monaco-editor/language/css/monaco.contribution'
 import 'monaco-editor/language/html/monaco.contribution'
@@ -24,3 +28,29 @@ self.MonacoEnvironment = {
             : new EditorWorker()
 }
 loader.config({ monaco })
+
+monaco.languages.register({ id: 'latex', extensions: ['.tex', '.bib', '.sty', '.cls'] })
+monaco.languages.setLanguageConfiguration('latex', {
+  comments: { lineComment: '%' },
+  brackets: [
+    ['{', '}'],
+    ['[', ']'],
+    ['(', ')']
+  ],
+  autoClosingPairs: [
+    { open: '{', close: '}' },
+    { open: '[', close: ']' }
+  ]
+})
+monaco.languages.setMonarchTokensProvider('latex', {
+  tokenizer: {
+    root: [
+      [/%.*$/, 'comment'],
+      [/\\[a-zA-Z@]+\*?/, 'keyword'],
+      [/\\[^a-zA-Z]/, 'keyword'],
+      [/[{}[\]]/, 'delimiter.bracket'],
+      [/\$\$?|\\\(|\\\)/, 'string'],
+      [/\d+/, 'number']
+    ]
+  }
+})

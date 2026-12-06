@@ -103,6 +103,17 @@ export class ProjectCloner {
     }
     if (!destinationPath) throw new Error('Không thể tạo tên thư mục bản sao duy nhất.')
 
+    if (sourceValidation.kind === 'latex' || sourceValidation.kind === 'markdown-report') {
+      await fs.copy(sourcePath, destinationPath, {
+        overwrite: false,
+        errorOnExist: true,
+        filter: async (current) =>
+          !['.git', 'node_modules', '.studio-latex', '.studio-report'].includes(path.basename(current)) &&
+          !(await fs.lstat(current)).isSymbolicLink()
+      })
+      return this.addProjectFromFolder(destinationPath, source.trusted ?? false)
+    }
+
     const newId = uuidv4()
     const settings = this.data.settings.server
     const basePort = activePort || source.preferredPort || settings.defaultPort

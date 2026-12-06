@@ -1,3 +1,5 @@
+import React from 'react'
+import { isReportKind } from '../../shared/projectKinds'
 import type { ProjectItem, ProcessStatusType } from '../ipc-client'
 import type { LogEntry } from '../components/ProcessConsole'
 import { useWorkspaceModel } from '../hooks/useWorkspaceModel'
@@ -16,6 +18,7 @@ export interface OpenTab {
 }
 
 export interface ProjectWorkspaceProps {
+  visible?: boolean
   openTabs: OpenTab[]
   activeTabId: string
   onSelectTab: (id: string) => void
@@ -25,6 +28,19 @@ export interface ProjectWorkspaceProps {
   onOpenSettings: () => void
 }
 
-export function ProjectWorkspace(props: ProjectWorkspaceProps) {
+const ReportWorkspace = React.lazy(() =>
+  import('./ReportWorkspace').then((module) => ({ default: module.ReportWorkspace }))
+)
+
+function SlidevWorkspace(props: ProjectWorkspaceProps) {
   return <WorkspaceView model={useWorkspaceModel(props)} />
+}
+
+export function ProjectWorkspace(props: ProjectWorkspaceProps) {
+  const selected = props.openTabs.find((tab) => tab.project.id === props.activeTabId) || props.openTabs[0]
+  return isReportKind(selected?.project.kind) ? (
+    <ReportWorkspace key={selected!.project.id} {...props} />
+  ) : (
+    <SlidevWorkspace {...props} />
+  )
 }

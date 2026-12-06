@@ -40,7 +40,13 @@ export class ProjectRegistry {
     if (typeof partial.trusted === 'boolean') project.trusted = partial.trusted
     if (
       Array.isArray(partial.entryFiles) &&
-      partial.entryFiles.every((file) => typeof file === 'string' && file.endsWith('.md') && !/[\\/]|\.\./.test(file))
+      partial.entryFiles.every(
+        (file) =>
+          typeof file === 'string' &&
+          file.endsWith(project.kind === 'latex' ? '.tex' : '.md') &&
+          !/[\\/]|\.\./.test(file) &&
+          !file.startsWith('-')
+      )
     ) {
       project.entryFiles = [...partial.entryFiles]
     }
@@ -67,6 +73,7 @@ export class ProjectRegistry {
       throw new Error('Thư mục này đã thuộc dự án khác')
     project.path = canonicalPath(folder)
     project.entryFiles = validation.entryFiles
+    project.kind = validation.kind || 'slidev'
     project.missing = false
     this.save()
     return project
@@ -74,7 +81,7 @@ export class ProjectRegistry {
 
   public async validateSlidevFolder(
     folderPath: string
-  ): Promise<{ valid: boolean; entryFiles: string[]; reason?: string }> {
+  ): Promise<{ valid: boolean; entryFiles: string[]; kind?: ProjectItem['kind']; reason?: string }> {
     if (!fs.existsSync(folderPath)) {
       return { valid: false, entryFiles: [], reason: 'Thư mục không tồn tại' }
     }
@@ -84,6 +91,30 @@ export class ProjectRegistry {
     }
 
     const files = await fs.readdir(folderPath)
+    if (files.includes('studio-report.json')) {
+      try {
+        const manifest = await fs.readJson(path.join(folderPath, 'studio-report.json'))
+        const entryPattern = manifest.kind === 'markdown-report' ? /^[^\\/]+\.md$/i : /^[^\\/]+\.tex$/i
+        if (
+          manifest.version !== 1 ||
+          !['latex', 'markdown-report'].includes(manifest.kind) ||
+          typeof manifest.mainFile !== 'string' ||
+          !entryPattern.test(manifest.mainFile) ||
+          manifest.mainFile.includes('..') ||
+          manifest.mainFile.startsWith('-')
+        )
+          throw new Error('invalid')
+        if (!(await fs.stat(path.join(folderPath, manifest.mainFile))).isFile()) throw new Error('missing')
+        return { valid: true, entryFiles: [manifest.mainFile], kind: manifest.kind }
+      } catch {
+        return { valid: false, entryFiles: [], reason: 'studio-report.json hoặc file LaTeX chính không hợp lệ.' }
+      }
+    }
+    if (files.includes('main.tex') && !files.includes('package.json')) {
+      const source = await fs.readFile(path.join(folderPath, 'main.tex'), 'utf8')
+      if (/\\documentclass(?:\[[^\]]*\])?\s*\{/.test(source))
+        return { valid: true, entryFiles: ['main.tex'], kind: 'latex' }
+    }
     let hasSlidevDep = false
 
     // Check package.json
@@ -179,6 +210,7 @@ export class ProjectRegistry {
       const existingEntries = Array.isArray(existing.entryFiles) ? existing.entryFiles : []
       const previous = existingEntries.filter((file) => discovered.has(file))
       existing.entryFiles = [...previous, ...validation.entryFiles.filter((file) => !previous.includes(file))]
+      existing.kind = validation.kind || 'slidev'
       this.save()
       return existing
     }
@@ -186,6 +218,7 @@ export class ProjectRegistry {
     const folderName = path.basename(resolvedPath)
     const newProject: ProjectItem = {
       id: uuidv4(),
+      kind: validation.kind || 'slidev',
       name: folderName,
       path: resolvedPath,
       entryFiles: validation.entryFiles,

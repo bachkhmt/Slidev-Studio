@@ -32,6 +32,14 @@ let config: Config = {
   sourceJumpEnabled: true,
   sourceJumpTrigger: 'alt-click'
 }
+let hostVisible = true
+ipcRenderer.on('studio:visibility', (_event, visible: boolean) => {
+  hostVisible = visible
+  if (visible) {
+    applyPageMode(false)
+    sendSlide(routeSlide())
+  }
+})
 let currentSlide = 1
 let wheelGesture = createWheelGesture({}, 'both')
 let wheelOverScrollable = false
@@ -594,6 +602,7 @@ function attach(scrollToCurrent = false): void {
     document.addEventListener(
       'pointermove',
       (event) => {
+        if (!hostVisible || config.sourceJumpEnabled === false) return
         pendingHoverEvent = event as PointerEvent
         if (hoverFrame) return
         hoverFrame = requestAnimationFrame(() => {
@@ -688,7 +697,7 @@ function attach(scrollToCurrent = false): void {
   }
   mutationObserver?.disconnect()
   mutationObserver = new MutationObserver(() => {
-    if (config.navMode === 'paged' || mutationTimer) return
+    if (!hostVisible || config.navMode === 'paged' || mutationTimer) return
     mutationTimer = setTimeout(() => {
       mutationTimer = null
       if (
@@ -756,7 +765,7 @@ const routeChanged = () => {
 window.addEventListener('hashchange', routeChanged)
 ;(window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', routeChanged)
 const routeTimer = setInterval(() => {
-  if (document.visibilityState === 'visible' && config.navMode === 'paged' && routeSlide() !== lastReportedSlide)
+  if (hostVisible && document.visibilityState === 'visible' && config.navMode === 'paged' && routeSlide() !== lastReportedSlide)
     routeChanged()
 }, 2000)
 window.addEventListener(

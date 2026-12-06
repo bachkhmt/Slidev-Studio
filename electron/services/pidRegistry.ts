@@ -1,10 +1,10 @@
 import fs from 'fs-extra'
 import path from 'path'
-import os from 'os'
 import { execa } from 'execa'
 import treeKill from 'tree-kill'
 import { projectStore } from './projectStore'
 import { diag } from '../utils/diag'
+import { dataDir } from '../utils/dataDir'
 
 export interface RunningEntry {
   pid: number
@@ -16,12 +16,7 @@ export interface RunningEntry {
 }
 
 export class PidRegistry {
-  constructor(
-    private readonly filePath = path.join(
-      process.env.SLIDEV_STUDIO_CONFIG_DIR || path.join(os.homedir(), '.slidev-studio'),
-      'running.json'
-    )
-  ) {}
+  constructor(private readonly filePath = path.join(process.env.SLIDEV_STUDIO_CONFIG_DIR || dataDir(), 'running.json')) {}
 
   public list(): RunningEntry[] {
     try {

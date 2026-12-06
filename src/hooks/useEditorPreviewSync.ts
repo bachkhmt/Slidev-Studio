@@ -31,6 +31,8 @@ export function useEditorPreviewSync({
   slideMapRef: { current: SlideMapCache }
 }) {
   const cursorSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const activeProjectRef = useRef(projectPath)
+  activeProjectRef.current = projectPath
   const sourceJumpSuppressionRef = useRef<{ file: string; line: number; expiresAt: number } | null>(null)
   const resolveProjectFile = useCallback(
     (file: string) => {
@@ -97,7 +99,7 @@ export function useEditorPreviewSync({
           const candidates = findSlidesForLocation(await slideMapRef.current.get(entryFile), file, line)
           const current = previewRef.current?.getCurrentSlideNo() || 1
           const target = candidates.sort((a, b) => Math.abs(a.no - current) - Math.abs(b.no - current))[0]
-          if (target) previewRef.current?.goto(target.no)
+          if (target && activeProjectRef.current === projectPath) previewRef.current?.goto(target.no)
         } catch (error) {
           console.warn('Không thể đồng bộ con trỏ Editor với Preview:', error)
         }
@@ -135,6 +137,7 @@ export function useEditorPreviewSync({
         )
           slide = { ...slide, startLine: payload.slideMeta.start, contentStartLine: payload.slideMeta.start }
         const location = locateSource(payload, slide, markdown, file)
+        if (activeProjectRef.current !== projectPath) return
         sourceJumpSuppressionRef.current = {
           file: location.file.replace(/\\/g, '/').toLocaleLowerCase(),
           line: location.line,

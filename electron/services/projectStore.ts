@@ -7,8 +7,10 @@ import path from 'path'
 import os from 'os'
 import { DEFAULT_SETTINGS, type AppSettings, type DeepPartial, type SettingsGroup } from '../../shared/settings'
 import { validateSettingsImportFields } from '../utils/settingsImportValidation'
+import { dataDir } from '../utils/dataDir'
 
 export interface ProjectItem {
+  kind?: 'slidev' | 'latex' | 'markdown-report'
   id: string
   name: string
   path: string
@@ -60,7 +62,7 @@ export class ProjectStore {
   public readonly recoveryWarnings: string[] = []
   private settingsSaveTimer: NodeJS.Timeout | null = null
 
-  constructor(configDir = process.env.SLIDEV_STUDIO_CONFIG_DIR || path.join(os.homedir(), '.slidev-studio')) {
+  constructor(configDir = process.env.SLIDEV_STUDIO_CONFIG_DIR || dataDir()) {
     this.configDir = configDir
     this.configPath = path.join(this.configDir, 'projects.json')
     this.data = {

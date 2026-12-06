@@ -1,16 +1,12 @@
 import fs from 'fs-extra'
 import path from 'path'
-import os from 'os'
+import { dataDir } from './dataDir'
 type Level = 'error' | 'info' | 'debug'
 let readLevel: () => Level = () => 'info'
 export function configureDiagnostics(provider: () => Level): void {
   readLevel = provider
 }
-const logPath = path.join(
-  process.env.SLIDEV_STUDIO_CONFIG_DIR || path.join(os.homedir(), '.slidev-studio'),
-  'logs',
-  'main.log'
-)
+const logPath = path.join(process.env.SLIDEV_STUDIO_CONFIG_DIR || dataDir(), 'logs', 'main.log')
 const levels = { error: 0, info: 1, debug: 2 }
 let warned = false,
   pending = 0

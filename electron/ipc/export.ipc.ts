@@ -118,7 +118,14 @@ export async function runSingleExport(
   if (format === 'build') {
     const outDir = resolveProjectOutputDir(projectPath, options.outputDir, 'dist')
     expectedOut = options.outputName ? path.join(outDir, safeOutputName(options.outputName, entryFile)) : outDir
-    args = [...cliPrefix, 'build', entryFile, '--base', './', '--out', path.relative(projectPath, expectedOut)]
+    args = [
+      ...cliPrefix,
+      'build',
+      entryFile,
+      '--base',
+      './',
+      ...(options.outputName || options.outputDir ? ['--out', path.relative(projectPath, expectedOut)] : [])
+    ]
   } else {
     const outDir = resolveProjectOutputDir(projectPath, options.outputDir)
     await fs.mkdirp(outDir)
@@ -127,6 +134,9 @@ export async function runSingleExport(
     args = [...cliPrefix, 'export', entryFile, '--format', format, '--output', outputBase]
 
     if (options.range?.trim()) args.push('--range', options.range.trim())
+    // Slidev 53's one-piece PDF print route does not filter the requested range.
+    // Its per-slide route iterates the selected page numbers explicitly.
+    if (format === 'pdf' && options.range?.trim()) args.push('--per-slide')
     if (options.dark) args.push('--dark')
     if (typeof options.withClicks === 'boolean') args.push('--with-clicks', String(options.withClicks))
     if (options.omitBackground) args.push('--omit-background')

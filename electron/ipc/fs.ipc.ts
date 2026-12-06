@@ -16,7 +16,7 @@ export interface FileNode {
   children?: FileNode[]
 }
 
-const IGNORED_NAMES = new Set(['node_modules', '.git', 'dist', '.DS_Store', '.slidev', '.output', '.temp'])
+const IGNORED_NAMES = new Set(['node_modules', '.git', 'dist', '.DS_Store', '.slidev', '.output', '.temp', '.studio-latex', '.studio-report'])
 
 async function buildTree(dirPath: string, depth = 0, recursive = true): Promise<FileNode[]> {
   if (depth > 6) return []
@@ -193,6 +193,18 @@ export function registerFsIpc(): void {
   ipcMain.handle('fs:openExternal', async (_event, filePath: string) =>
     shell.openPath(await assertInsideAllowedRootAsync(filePath, 'read'))
   )
+  ipcMain.handle('fs:listDirectory', async (_event, dir: string): Promise<FileNode[]> => {
+    const safe = await assertInsideAllowedRootAsync(dir, 'read')
+    const entries = await fs.readdir(safe, { withFileTypes: true })
+    return entries
+      .filter((e) => !IGNORED_NAMES.has(e.name) && !e.isSymbolicLink())
+      .map((e) => ({ name: e.name, path: path.join(safe, e.name), isDirectory: e.isDirectory() }))
+      .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name))
+  })
+  ipcMain.handle('fs:statFile', async (_event, file: string) => {
+    const stat = await fs.stat(await assertInsideAllowedRootAsync(file, 'read'))
+    return { mtimeMs: stat.mtimeMs, size: stat.size }
+  })
   ipcMain.handle('fs:readFile', async (_event, filePath: string): Promise<string> => {
     return fs.readFile(await assertInsideAllowedRootAsync(filePath, 'read'), 'utf8')
   })
