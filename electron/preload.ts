@@ -1,6 +1,16 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 
 const api = {
+  mcp: {
+    status: () => ipcRenderer.invoke('mcp:status'),
+    rotateToken: () => ipcRenderer.invoke('mcp:rotateToken'),
+    config: () => ipcRenderer.invoke('mcp:config'),
+    onChange: (callback: (status: import('../shared/mcp').McpStatus) => void) => {
+      const listener = (_event: unknown, status: import('../shared/mcp').McpStatus) => callback(status)
+      ipcRenderer.on('mcp:changed', listener)
+      return () => ipcRenderer.removeListener('mcp:changed', listener)
+    }
+  },
   documents: {
     state: (path: string, dirty: boolean, revision: number) => ipcRenderer.send('documents:state', path, dirty, revision),
     draftResult: (id: string, text: string | null) => ipcRenderer.send('documents:draft-result', id, text),

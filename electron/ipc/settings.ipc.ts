@@ -20,15 +20,16 @@ function applySettingsToElectron(): void {
   }
 }
 
-function broadcastSettings(): void {
+function broadcastSettings(onSettingsChanged?: (settings: ReturnType<typeof projectStore.getSettings>) => void): void {
   const settings = projectStore.getSettings()
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send('settings:changed', settings)
   }
   applySettingsToElectron()
+  onSettingsChanged?.(settings)
 }
 
-export function registerSettingsIpc(): void {
+export function registerSettingsIpc(onSettingsChanged?: (settings: ReturnType<typeof projectStore.getSettings>) => void): void {
   const notified = new Set<number>()
   ipcMain.handle('settings:get', (event) => {
     if (!notified.has(event.sender.id) && projectStore.recoveryWarnings.length) {
@@ -41,12 +42,12 @@ export function registerSettingsIpc(): void {
   })
   ipcMain.handle('settings:update', (_event, partial: DeepPartial<ReturnType<typeof projectStore.getSettings>>) => {
     const result = projectStore.updateSettings(partial)
-    broadcastSettings()
+    broadcastSettings(onSettingsChanged)
     return result
   })
   ipcMain.handle('settings:reset', (_event, group?: SettingsGroup) => {
     const result = projectStore.resetSettings(group)
-    broadcastSettings()
+    broadcastSettings(onSettingsChanged)
     return result
   })
   ipcMain.handle('settings:export', async (event) => {
@@ -76,7 +77,7 @@ export function registerSettingsIpc(): void {
       const confirmation = await dialog.showMessageBox(win!, {
         type: 'warning',
         title: 'Xác nhận cài đặt nhạy cảm',
-        message: 'File cài đặt thay đổi đường dẫn Node, registry, tham số CLI hoặc thư mục xuất.',
+        message: 'File cài đặt thay đổi đường dẫn Node, registry, tham số CLI, thư mục xuất hoặc quyền truy cập MCP.',
         detail: 'Chỉ tiếp tục nếu bạn tin cậy file cài đặt này.',
         buttons: ['Áp dụng', 'Huỷ'],
         defaultId: 1,
@@ -90,7 +91,7 @@ export function registerSettingsIpc(): void {
     }
     const settings = projectStore.applySettingsImport(preview)
     event.sender.send('settings:import-warnings', preview.warnings)
-    broadcastSettings()
+    broadcastSettings(onSettingsChanged)
     return settings
   })
   ipcMain.handle('settings:openConfigDir', () => shell.openPath(projectStore.getConfigDir()))

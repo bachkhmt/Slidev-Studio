@@ -23,6 +23,7 @@ import api from '../ipc-client'
 import { useSettings } from '../settings/SettingsContext'
 import { themes } from '../themes/registry'
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsGroup } from '../../shared/settings'
+import type { McpClientConfig, McpStatus } from '../../shared/mcp'
 
 type Group = SettingsGroup | 'shortcuts'
 const groups: Array<{ id: Group; title: string; detail: string; icon: React.ReactNode }> = [
@@ -54,6 +55,102 @@ const controlClass =
   'w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 outline-none focus:border-blue-500'
 const buttonClass =
   'inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700'
+
+function McpConnectionSettings() {
+  const [status, setStatus] = useState<McpStatus>()
+  const [config, setConfig] = useState<McpClientConfig>()
+  const [message, setMessage] = useState('')
+  const [rotating, setRotating] = useState(false)
+  const [recent, setRecent] = useState(false)
+  const lastCallAt = status?.lastCallAt
+
+  useEffect(() => {
+    const mcp = api.mcp
+    if (!mcp) return
+    let mounted = true
+    const unsubscribe = mcp.onChange(setStatus)
+    void Promise.all([mcp.status(), mcp.config()]).then(([initial, snippets]) => {
+      if (!mounted) return
+      setStatus(initial)
+      setConfig(snippets)
+    }).catch(() => {
+      if (mounted) setMessage('Không thể đọc cấu hình MCP.')
+    })
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    const remaining = lastCallAt == null ? 0 : lastCallAt + 30_000 - Date.now()
+    setRecent(remaining > 0)
+    if (remaining <= 0) return
+    const timeout = setTimeout(() => setRecent(false), remaining)
+    return () => clearTimeout(timeout)
+  }, [lastCallAt])
+
+  async function rotate() {
+    if (!api.mcp) return
+    setRotating(true)
+    try {
+      await api.mcp.rotateToken()
+      setMessage('Đã xoay token. Client qua shim tự đọc token mới.')
+    } catch {
+      setMessage('Không xoay được token MCP.')
+    } finally {
+      setRotating(false)
+    }
+  }
+
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage('Đã sao chép cấu hình MCP.')
+    } catch {
+      setMessage('Không sao chép được. Bạn có thể chọn và sao chép văn bản bên dưới.')
+    }
+  }
+
+  return (
+    <section className="space-y-4 border-t border-slate-800 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-slate-400">
+          <span className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200">
+            {status?.running
+              ? recent ? 'Agent đang kết nối' : `Đang nghe trên 127.0.0.1:${status.port}`
+              : status?.failed ? 'Không khởi động được MCP' : 'MCP chưa chạy'}
+          </span>
+          {lastCallAt != null && <span className="ml-2">Lần gọi gần nhất: {new Date(lastCallAt).toLocaleTimeString()}</span>}
+        </div>
+        <button className={`${buttonClass} disabled:opacity-50`} disabled={!status?.running || rotating} onClick={() => void rotate()}>
+          <RotateCw size={14} /> Xoay token
+        </button>
+      </div>
+      {config && (
+        <>
+          <p className="text-xs text-slate-400">
+            Bật MCP và giữ Slidev Studio đang chạy. Shim stdio tự tìm cổng và token tại thư mục cấu hình của Studio.
+          </p>
+          {([['Claude Code', config.claude], ['Codex (~/.codex/config.toml)', config.codex]] as const).map(([label, value]) => (
+            <div key={label} className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-sm text-slate-200">
+                <span>{label}</span>
+                <button className={buttonClass} aria-label={`Sao chép cấu hình ${label}`} onClick={() => void copy(value)}>
+                  Sao chép
+                </button>
+              </div>
+              <pre className="overflow-auto whitespace-pre-wrap break-all rounded border border-slate-800 bg-slate-900 p-3 text-xs text-slate-300">
+                {value}
+              </pre>
+            </div>
+          ))}
+        </>
+      )}
+      {message && <p role="status" className="text-xs text-slate-400">{message}</p>}
+    </section>
+  )
+}
 
 export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { settings, ready, previewTheme, update, reset } = useSettings()
@@ -868,7 +965,7 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     <>
       {row(
         'Bật MCP server',
-        'Cho agent trên máy này (Codex, Claude Code, Antigravity) đọc deck qua 127.0.0.1. Có hiệu lực sau khi khởi động lại.',
+        'Cho agent trên máy này (Codex, Claude Code) đọc deck qua 127.0.0.1.',
         toggle(settings.mcp.enabled, (value) => update({ mcp: { enabled: value } }))
       )}
       {row(
@@ -881,6 +978,7 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         'Chỉ nghe trên 127.0.0.1. Nếu port bận, app chọn port khác và shim tự tìm ra.',
         number(settings.mcp.port, (value) => update({ mcp: { port: value } }), 1024, 65535)
       )}
+      <McpConnectionSettings />
     </>
   )
 

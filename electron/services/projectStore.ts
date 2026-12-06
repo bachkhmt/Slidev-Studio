@@ -190,7 +190,9 @@ export class ProjectStore {
       current.system.nodePathOverride !== next.system.nodePathOverride ||
       current.server.registry !== next.server.registry ||
       current.server.extraArgs !== next.server.extraArgs ||
-      current.export.outputDir !== next.export.outputDir
+      current.export.outputDir !== next.export.outputDir ||
+      (!current.mcp.enabled && next.mcp.enabled) ||
+      (!current.mcp.allowWrite && next.mcp.allowWrite)
     return { settings: next, warnings, changedSensitive }
   }
 

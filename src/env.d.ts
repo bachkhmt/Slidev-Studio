@@ -56,6 +56,12 @@ export interface ExportBatchResult {
 }
 
 export interface ElectronAPI {
+  mcp?: {
+    status(): Promise<import('../shared/mcp').McpStatus>
+    rotateToken(): Promise<void>
+    config(): Promise<import('../shared/mcp').McpClientConfig>
+    onChange(callback: (status: import('../shared/mcp').McpStatus) => void): () => void
+  }
   documents?: {
     state(path: string, dirty: boolean, revision: number): void
     draftResult(id: string, text: string | null): void

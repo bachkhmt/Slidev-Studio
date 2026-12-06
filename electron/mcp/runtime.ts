@@ -11,6 +11,8 @@ export interface McpServerContext {
 export interface McpRuntime {
   port: number
   endpoint: PublishedEndpoint
+  setAllowWrite(allowWrite: boolean): void
+  rotateToken(): Promise<void>
   stop(): Promise<void>
 }
 
@@ -62,8 +64,19 @@ export async function startMcpRuntime(options: {
   const running = host
   return {
     port,
-    endpoint,
+    get endpoint() {
+      return endpoint
+    },
+    setAllowWrite(allowWrite: boolean) {
+      context.allowWrite = allowWrite === true
+    },
+    async rotateToken() {
+      endpoint = await publishEndpoint({ configDir: options.configDir, port, appVersion: options.appVersion })
+      running.setToken(endpoint.token)
+      running.setInstanceId(endpoint.instanceId)
+    },
     async stop() {
+      context.allowWrite = false
       await running.close().catch(() => {})
       await removeEndpoint(endpoint)
     }

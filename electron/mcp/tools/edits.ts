@@ -40,6 +40,7 @@ function replaceSlide(text: string, start: number, end: number, next: string): s
 }
 
 async function save(
+  context: McpServerContext,
   services: StudioToolServices,
   edits: NonNullable<StudioToolServices['edits']>,
   project: ReturnType<typeof getProject>,
@@ -64,6 +65,7 @@ async function save(
         if (diskHash !== expectedHash) throw stale(diskHash)
         await checkStamp()
         signal.throwIfAborted()
+        requireWrite(context, services)
         if (edits.drafts.isDirty(target)) throw deniedDirty()
         compileCheckpoint = services.processManager.getCompileSequence?.(project.id) ?? 0
       })
@@ -91,7 +93,7 @@ export function registerEditTools(server: McpServer, context: McpServerContext, 
       const edits = requireWrite(context, services)
       const project = getProject(services, projectId)
       const target = await projectFile(services, project.path, path)
-      return save(services, edits, project, path, target, content, expectedHash, signal)
+      return save(context, services, edits, project, path, target, content, expectedHash, signal)
     })
   )
   server.registerTool(
@@ -113,6 +115,7 @@ export function registerEditTools(server: McpServer, context: McpServerContext, 
         ? content
         : replaceSlide(disk.content, range.contentStartLine, range.contentEndLine ?? range.endLine, content)
       return save(
+        context,
         services,
         edits,
         deck.project,
@@ -160,6 +163,7 @@ export function registerEditTools(server: McpServer, context: McpServerContext, 
           if (!project.entryFiles.includes(entry)) throw new ToolError('INVALID_DECK', 'The entry must be registered.')
           if (!services.processManager[method]) throw new ToolError('UNAVAILABLE', 'Preview control is not available.')
           signal.throwIfAborted()
+          requireWrite(context, services)
           try {
             const { port, url } = await services.processManager[method](projectId, project.path, entry, {
               allowInstall: false
