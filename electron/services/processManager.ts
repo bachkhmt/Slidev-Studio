@@ -555,9 +555,12 @@ export class ProcessManager {
           )
         this.emitLog(projectId, `[Slidev Studio] Đã giữ cổng ${port}. Đang khởi chạy tiến trình Slidev...`)
 
+        const extraArgs = this.splitArgs(server.extraArgs)
+        const hasLogLevel = extraArgs.some((arg) => arg === '--log' || arg.startsWith('--log='))
         const args = [
           ...runner.prefixArgs,
-          ...this.splitArgs(server.extraArgs),
+          ...extraArgs,
+          ...(hasLogLevel ? [] : ['--log', 'info']),
           entryFile,
           '--port',
           String(port),

@@ -71,6 +71,34 @@ afterEach(async () => {
   await fs.remove(root)
 })
 describe('server lifecycle', () => {
+  it('publishes a compile result after Slidev logs an HMR update at info level', async () => {
+    await manager.start('p', root, 'slides.md')
+    const checkpoint = manager.getCompileSequence('p')
+    expect(checkpoint).toBe(0)
+    const pending = manager.waitForCompile('p', checkpoint, AbortSignal.timeout(100))
+
+    const args: string[] = mocks.execa.mock.calls[0][1]
+    // Slidev defaults to warn and Vite only logs successful HMR at info.
+    if (args.includes('--log') && args[args.indexOf('--log') + 1] === 'info') {
+      children[0].stdout.emit('data', '11:58:28 AM [vite] (client) hmr update /slides.md__slidev_2.md\n')
+    }
+
+    await expect(pending).resolves.toEqual({ type: 'ok', seq: 1 })
+    await expect(manager.waitForCompile('p', checkpoint, AbortSignal.timeout(100))).resolves.toEqual({
+      type: 'ok',
+      seq: 1
+    })
+  })
+
+  it.each(['--log warn', '--log=error'])('does not override an explicit Slidev log level (%s)', async (extraArgs) => {
+    const settings = structuredClone(DEFAULT_SETTINGS)
+    settings.server.extraArgs = extraArgs
+    mocks.getSettings.mockReturnValue(settings)
+    await manager.start('p', root, 'slides.md')
+    const args: string[] = mocks.execa.mock.calls[0][1]
+    expect(args.slice(1, -3)).toEqual(extraArgs.split(' '))
+  })
+
   it('authenticates local preview in LAN mode without logging the remote password', async () => {
     const settings = structuredClone(DEFAULT_SETTINGS)
     settings.server.bindMode = 'lan'
