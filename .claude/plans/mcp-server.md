@@ -218,6 +218,14 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
 
    Note còn mở, không chặn: (a) `checkOpen` chưa có ai gọi, tab dirty không hiển thị chỉ dựa vào watcher; (b) file bị xoá bên ngoài thì "Lấy bản trên đĩa" báo lỗi đọc; (c) khoá theo file trên macOS phân biệt hoa thường; (d) chưa kiểm tra tay trong app thật.
 2. Test bảo mật (A3, A4, A6b, A9) do test-writer viết trước, rồi đến `host.ts`, `endpoint.ts`, `projectPath.ts` và settings.
+   - **[XONG một phần] `electron/mcp/projectPath.ts` (A4).** API là `resolveProjectPath({ projectRoot, deniedRoots }, relative)`. Hàm trả về path tuyệt đối đã canonical, sai thì ném lỗi `PATH_DENIED: …`.
+     - Chỉ nhận path tương đối.
+     - Theo symlink rồi mới kiểm tra.
+     - Chặn `..`, path tuyệt đối, path dạng ổ đĩa và UNC, ký tự NUL, `.git`, `.env*`, chính thư mục gốc của project, và mọi `deniedRoots`.
+     - So sánh không phân biệt hoa thường trên darwin và win32.
+     - Có 25 test trong `tests/mcpProjectPath.test.ts`.
+     - Hàm thuần, không import Electron. **Người gọi phải tự lấy `projectRoot` từ `projectStore.getProject(projectId)`**, và truyền `deniedRoots = [projectStore.getConfigDir(), app.getPath('userData')]`.
+   - **CÒN LẠI:** test A3, A6b, A9 → `host.ts`, `endpoint.ts`, settings `mcp`.
 3. Các tool pha 1 cùng getter compile error trong `processManager` (A5).
 4. Shim và đóng gói (A7, A8); kiểm tra trên bản `electron-builder --dir` đã đóng gói.
 5. `PreviewCapture` (A10).
