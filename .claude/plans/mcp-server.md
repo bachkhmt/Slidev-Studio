@@ -252,9 +252,11 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
 3. Các tool pha 1 cùng getter compile error trong `processManager` (A5).
    - **[XONG `9b4749d`]** Đã đăng ký 7 tool chỉ đọc (không chụp), giới hạn theo project và có timeout. Kiểm tra A4/A5 và timeout A6b trong `tests/mcpTools.test.ts`.
 4. Shim và đóng gói (A7, A8); kiểm tra trên bản `electron-builder --dir` đã đóng gói.
-   - **TIẾP THEO: bước 4.**
+   - **[XONG `1c5608d`]** Shim stdio, kiểm tra A7/A8 và chạy shim bằng binary Electron đã đóng gói (`npm run build:unpack`).
 5. `PreviewCapture` (A10).
+   - Bỏ qua theo phạm vi ticket (cần Electron có giao diện).
 6. Pha 2: `DraftRegistry`, tool ghi, `wait_for_compile` (A6), gắn với `allowWrite`.
+   - **TIẾP THEO: bước 6.**
 7. UI Settings: bật/tắt, xoay token, đoạn config cho từng client, badge kết nối.
 8. A11 và A12, cổng cuối, reviewer.
 
