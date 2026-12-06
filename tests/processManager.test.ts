@@ -73,9 +73,9 @@ afterEach(async () => {
 describe('server lifecycle', () => {
   it('publishes a compile result after Slidev logs an HMR update at info level', async () => {
     await manager.start('p', root, 'slides.md')
-    const checkpoint = manager.getCompileSequence('p')
+    const checkpoint = manager.captureCompileCheckpoint('p')
     expect(checkpoint).toBe(0)
-    const pending = manager.waitForCompile('p', checkpoint, AbortSignal.timeout(100))
+    const pending = manager.waitForCompile('p', checkpoint, AbortSignal.timeout(2000))
 
     const args: string[] = mocks.execa.mock.calls[0][1]
     // Slidev defaults to warn and Vite only logs successful HMR at info.
@@ -88,6 +88,45 @@ describe('server lifecycle', () => {
       type: 'ok',
       seq: 1
     })
+  })
+
+  it('returns the transform error, not the earlier HMR notification, as the first verdict', async () => {
+    await manager.start('p', root, 'slides.md')
+    const checkpoint = manager.captureCompileCheckpoint('p')
+    const pending = manager.waitForCompile('p', checkpoint, AbortSignal.timeout(2000))
+    children[0].stdout.emit('data', '12:07:47 PM [vite] (client) hmr update /slides.md__slidev_2.md\n')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    children[0].stderr.emit(
+      'data',
+      '12:07:47 PM [vite] Internal server error: Element is missing end tag.\n  Plugin: vite:vue\n  File: /work/slides.md__slidev_2.md:4:1\n'
+    )
+    children[0].stderr.emit(
+      'data',
+      '12:07:47 PM [vite] (client) [console.error] [vite] Failed to reload /slides.md__slidev_2.md.\n'
+    )
+
+    await expect(pending).resolves.toMatchObject({ type: 'error', summary: expect.stringContaining('missing end tag') })
+    await expect(manager.waitForCompile('p', checkpoint, AbortSignal.timeout(100))).resolves.toMatchObject({
+      type: 'error'
+    })
+  })
+
+  it('excludes a buffered reload error that started before the repair checkpoint', async () => {
+    await manager.start('p', root, 'slides.md')
+    const invalidEdit = manager.waitForCompile('p', manager.captureCompileCheckpoint('p'), AbortSignal.timeout(2000))
+    children[0].stderr.emit('data', '[vite] Internal server error: Element is missing end tag.\n\n')
+    await expect(invalidEdit).resolves.toMatchObject({ type: 'error' })
+
+    children[0].stderr.emit(
+      'data',
+      '[vite] (client) [console.error] [vite] Failed to reload /slides.md__slidev_2.md.\n'
+    )
+    const checkpoint = manager.captureCompileCheckpoint('p')
+    const repair = manager.waitForCompile('p', checkpoint, AbortSignal.timeout(2000))
+    children[0].stdout.emit('data', '[vite] (client) hmr update /slides.md__slidev_2.md\n')
+
+    await expect(repair).resolves.toEqual({ type: 'ok', seq: checkpoint + 1 })
+    expect(manager.getCompileErrors('p')).toEqual([])
   })
 
   it.each(['--log warn', '--log=error'])('does not override an explicit Slidev log level (%s)', async (extraArgs) => {

@@ -72,7 +72,7 @@ describe('MCP read tools over the SDK', () => {
             ],
             start: launch,
             restart: launch,
-            getCompileSequence: () => compileSeq,
+            captureCompileCheckpoint: () => compileSeq,
             waitForCompile: async (_id: string, after: number) => ({ type: 'ok', seq: after + 1 })
           },
           edits: {

@@ -24,7 +24,7 @@ export interface StudioToolServices {
       file: string,
       options: PreviewStartOptions
     ): Promise<{ port: number; url: string }>
-    getCompileSequence?(id: string): number
+    captureCompileCheckpoint?(id: string): number
     waitForCompile?(
       id: string,
       after: number,

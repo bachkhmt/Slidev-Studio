@@ -68,7 +68,7 @@ async function save(
         signal.throwIfAborted()
         requireWrite(context, services)
         if (edits.drafts.isDirty(target)) throw deniedDirty()
-        compileCheckpoint = services.processManager.getCompileSequence?.(project.id) ?? 0
+        compileCheckpoint = services.processManager.captureCompileCheckpoint?.(project.id) ?? 0
       })
     )
   } catch (error) {

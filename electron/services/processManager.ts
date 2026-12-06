@@ -28,6 +28,7 @@ export interface PreviewStartOptions {
   allowInstall?: boolean
 }
 type CompileUpdate = { type: 'ok' | 'error'; seq: number; summary?: string }
+const COMPILE_SETTLE_MS = 500
 export interface ProcessLogLine {
   text: string
   type: 'stdout' | 'stderr'
@@ -97,6 +98,7 @@ export class ProcessManager {
   private pendingLogBatches = new Map<string, ProcessLogLine[]>()
   private logSequence = new Map<string, number>()
   private compileErrors = new Map<string, CompileErrorAggregator>()
+  private compileBatches = new Map<string, { events: CompileEvent[]; timer: NodeJS.Timeout }>()
   private compileErrorActive = new Map<string, Extract<CompileEvent, { type: 'error' }>[]>()
   private compileUpdates = new Map<string, CompileUpdate>()
   private compileListeners = new Map<string, Set<(event: CompileUpdate) => void>>()
@@ -179,28 +181,31 @@ export class ProcessManager {
     if (lines.length) this.send('process:log-batch', { projectId, lines })
   }
 
-  private emitCompileEvents(projectId: string, events: CompileEvent[], instance?: ProcessInstance): void {
-    if (instance && this.instances.get(projectId) !== instance) return
-    for (const event of events) {
-      if (event.type === 'error') {
-        const open = this.compileErrorActive.get(projectId) ?? []
-        const other = open.filter(({ file, line, slideNo }) =>
-          file !== event.file || line !== event.line || slideNo !== event.slideNo
-        )
-        this.compileErrorActive.set(projectId, [...other.slice(-19), event])
-        this.send('process:compile-error', { projectId, ...event, message: event.summary })
-      } else {
-        if (this.compileErrorActive.delete(projectId)) this.send('process:compile-ok', { projectId })
-        if (instance) instance.error = undefined
-      }
-      const update: CompileUpdate = {
-        type: event.type,
-        seq: ++this.compileSequence,
-        ...(event.type === 'error' ? { summary: event.summary } : {})
-      }
-      this.compileUpdates.set(projectId, update)
-      for (const listener of this.compileListeners.get(projectId) ?? []) listener(update)
+  private settleCompile(projectId: string, instance: ProcessInstance, allowSuccess: boolean): void {
+    if (this.instances.get(projectId) !== instance) return
+    const batch = this.compileBatches.get(projectId)
+    clearTimeout(batch?.timer)
+    this.compileBatches.delete(projectId)
+    const events = [...(batch?.events ?? []), ...(this.compileErrors.get(projectId)?.flush() ?? [])]
+    const errors = events.filter((event) => event.type === 'error')
+    const verdictError = errors.find((event) => event.file) ?? errors[0]
+    for (const event of errors) {
+      const open = this.compileErrorActive.get(projectId) ?? []
+      const other = open.filter(({ file, line, slideNo }) =>
+        file !== event.file || line !== event.line || slideNo !== event.slideNo
+      )
+      this.compileErrorActive.set(projectId, [...other.slice(-19), event])
+      this.send('process:compile-error', { projectId, ...event, message: event.summary })
     }
+    if (!verdictError) {
+      if (!allowSuccess || !events.some((event) => event.type === 'ok')) return
+      if (this.compileErrorActive.delete(projectId)) this.send('process:compile-ok', { projectId })
+      instance.error = undefined
+    }
+    const seq = ++this.compileSequence
+    const update: CompileUpdate = verdictError ? { type: 'error', seq, summary: verdictError.summary } : { type: 'ok', seq }
+    this.compileUpdates.set(projectId, update)
+    for (const listener of this.compileListeners.get(projectId) ?? []) listener(update)
   }
 
   public requestInstallTrust(
@@ -307,8 +312,16 @@ export class ProcessManager {
   }
 
   private emitCompileLine(projectId: string, line: string, instance: ProcessInstance): void {
+    if (this.instances.get(projectId) !== instance) return
     const aggregator = this.compileErrors.get(projectId)
-    if (aggregator) this.emitCompileEvents(projectId, aggregator.push(line), instance)
+    if (!aggregator) return
+    const events = aggregator.push(line)
+    if (!events.length && !aggregator.hasPendingError) return
+    const batch = this.compileBatches.get(projectId)
+    clearTimeout(batch?.timer)
+    const timer = setTimeout(() => this.settleCompile(projectId, instance, true), COMPILE_SETTLE_MS)
+    timer.unref()
+    this.compileBatches.set(projectId, { events: [...(batch?.events ?? []), ...events], timer })
   }
 
   private async verifyTheme(projectId: string, instance: ProcessInstance, allowInstall: boolean): Promise<void> {
@@ -362,7 +375,9 @@ export class ProcessManager {
     }))
   }
 
-  public getCompileSequence(projectId: string): number {
+  public captureCompileCheckpoint(projectId: string): number {
+    const instance = this.instances.get(projectId)
+    if (instance) this.settleCompile(projectId, instance, false)
     return this.compileUpdates.get(projectId)?.seq ?? 0
   }
 
@@ -396,6 +411,8 @@ export class ProcessManager {
     const instance = this.instances.get(projectId)
     if (instance?.pid || this.pendingStarts.has(projectId)) return
     this.instances.delete(projectId)
+    clearTimeout(this.compileBatches.get(projectId)?.timer)
+    this.compileBatches.delete(projectId)
     this.compileErrors.delete(projectId)
     this.compileErrorActive.delete(projectId)
     this.compileUpdates.delete(projectId)
@@ -599,12 +616,6 @@ export class ProcessManager {
             if (!line.trim()) continue
             output = `${output}${line}\n`.slice(-12000)
             this.emitLog(projectId, line, type)
-            if (
-              type === 'stdout' &&
-              /hmr update|page reload|hmr invalidate|program reload|server restarted/i.test(line) &&
-              generation === instance.generation
-            )
-              instance.error = undefined
           }
         }
         let exitedResolve!: (result: ExitResult) => void
@@ -620,8 +631,7 @@ export class ProcessManager {
         void child.once('exit', (code, signal) => {
           if (stdoutBuffer.trim()) consumeOutput('stdout', '\n')
           if (stderrBuffer.trim()) consumeOutput('stderr', '\n')
-          const aggregator = this.compileErrors.get(projectId)
-          if (aggregator) this.emitCompileEvents(projectId, aggregator.flush(), instance)
+          this.settleCompile(projectId, instance, false)
           exitedResolve({ code, signal })
           diag('child-exit', {
             projectId,
@@ -763,8 +773,7 @@ export class ProcessManager {
     })
     instance.status = 'stopped'
     instance.error = undefined
-    const compileAggregator = this.compileErrors.get(projectId)
-    if (compileAggregator) this.emitCompileEvents(projectId, compileAggregator.flush(), instance)
+    this.settleCompile(projectId, instance, false)
     this.compileErrors.delete(projectId)
     this.compileErrorActive.delete(projectId)
     instance.abortController.abort()
