@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 // @ts-expect-error shared ESM fixture
 import { launchFixture } from '../../scripts/desktop-fixture.mjs'
+import { editorKeys } from './helpers'
 
 test('legacy LaTeX report opens, compiles, exports and retains its last good PDF', async () => {
   test.setTimeout(180000)
@@ -69,7 +70,7 @@ test('legacy LaTeX report opens, compiles, exports and retains its last good PDF
     await f.page.getByRole('button', { name: '1-Sample Section.tex', exact: true }).click()
     await expect(f.page.locator('.monaco-editor .view-lines')).toContainText('Sample Section')
     await f.page.locator('.monaco-editor').click({ position: { x: 150, y: 100 } })
-    await f.page.keyboard.press('Control+End')
+    await f.page.keyboard.press(editorKeys.documentEnd)
     await f.page.keyboard.type('\nSaved from the report editor.\n')
     await f.page.getByRole('button', { name: 'Lưu & biên dịch', exact: true }).click()
     await expect(f.page.getByText('PDF đã biên dịch', { exact: true })).toBeVisible({ timeout: 60000 })
@@ -104,7 +105,7 @@ test('legacy LaTeX report opens, compiles, exports and retains its last good PDF
       .toBeGreaterThan(20)
     await f.page.screenshot({ path: 'reports/exports/latex/workspace.png' })
     await f.page.locator('.monaco-editor').click({ position: { x: 150, y: 100 } })
-    await f.page.keyboard.press('Control+End')
+    await f.page.keyboard.press(editorKeys.documentEnd)
     await f.page.keyboard.type('\n\\ThisCommandDoesNotExist\n')
     await f.page.getByRole('button', { name: 'Lưu & biên dịch', exact: true }).click()
     await expect(f.page.getByRole('alert').filter({ hasText: 'Undefined control sequence' })).toBeVisible({

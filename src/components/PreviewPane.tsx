@@ -196,7 +196,8 @@ export const PreviewPane = React.memo(
           } else if (event.channel === 'studio:bridge-status' && isPreviewDebug())
             console.debug('[preview] bridge', payload)
         }
-        const onLoading = () => {
+        const onStartNavigation = (event: any) => {
+          if (event?.isMainFrame === false || event?.isInPlace) return
           domReadyRef.current = false
           sentConfigRef.current = ''
           bump('loads')
@@ -212,12 +213,12 @@ export const PreviewPane = React.memo(
           assignedUrlRef.current = ''
         }
         guest.addEventListener('ipc-message', onMessage)
-        guest.addEventListener('did-start-loading', onLoading)
+        guest.addEventListener('did-start-navigation', onStartNavigation)
         guest.addEventListener('dom-ready', onReady)
         guest.addEventListener('destroyed', onDestroyed)
         return () => {
           guest.removeEventListener('ipc-message', onMessage)
-          guest.removeEventListener('did-start-loading', onLoading)
+          guest.removeEventListener('did-start-navigation', onStartNavigation)
           guest.removeEventListener('dom-ready', onReady)
           guest.removeEventListener('destroyed', onDestroyed)
           domReadyRef.current = false
@@ -239,7 +240,10 @@ export const PreviewPane = React.memo(
           restoreSlideNo,
           restoreSuffix
         })
-        if (decision.action !== 'assign' || !guest) return
+        if (decision.action !== 'assign' || !guest) {
+          if (guest && status === 'running' && assignedUrlRef.current) previousModeRef.current = settings.preview.navMode
+          return
+        }
         const version = ++navigationVersion.current
         let cancelled = false
         const assign = async () => {

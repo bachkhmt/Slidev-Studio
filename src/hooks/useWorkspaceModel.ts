@@ -98,13 +98,8 @@ export function useWorkspaceModel({
     activeRestoreTarget
   } = useDevServer(currentTab, onUpdateTab, previewRef, settings.preview.restoreSlideAfterRestart, restartComplete)
   const selectFile = useCallback(
-    async (file: string) => {
-      try {
-        await editorRef.current?.flush()
-        onUpdateTab(projectId, { activeFilePath: file })
-      } catch (error) {
-        setSourceToast((error as Error).message)
-      }
+    (file: string) => {
+      onUpdateTab(projectId, { activeFilePath: file })
     },
     [projectId, onUpdateTab]
   )
@@ -116,7 +111,6 @@ export function useWorkspaceModel({
   // Handle entry file change (e.g. from slides-academic.md to slides-scholarly.md)
   const handleChangeEntryFile = async (newEntry: string) => {
     if (newEntry === currentTab.activeEntryFile) return
-    await editorRef.current?.flush()
     onUpdateTab(projectId, {
       activeEntryFile: newEntry,
       activeFilePath: `${projectPath}/${newEntry}`

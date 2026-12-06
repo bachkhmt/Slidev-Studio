@@ -33,7 +33,6 @@ export function WorkspacePanes({
   return (
     <>
       <PanelGroup
-        key={projectId}
         ref={verticalGroupRef}
         direction="vertical"
         autoSaveId={`workspace-v-${projectId}`}

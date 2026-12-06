@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'node:fs/promises'
 // @ts-expect-error test harness is an ordinary ESM script
 import { launchFixture } from '../../scripts/desktop-fixture.mjs'
+import { closeMainWindow, editorKeys } from './helpers'
 test('offline Monaco loads, edits, undoes and persists the final revision on close', async () => {
   const f = await launchFixture({ offline: true })
   try {
@@ -12,15 +13,13 @@ test('offline Monaco loads, edits, undoes and persists the final revision on clo
       .locator('.monaco-editor')
       .first()
       .click({ position: { x: 160, y: 100 } })
-    await f.page.keyboard.press('Control+End')
+    await f.page.keyboard.press(editorKeys.documentEnd)
     await f.page.keyboard.type('\nUnique final draft')
-    await f.page.keyboard.press('Control+z')
-    await f.page.keyboard.press('Control+y')
+    await f.page.keyboard.press(editorKeys.undo)
+    await f.page.keyboard.press(editorKeys.redo)
     await f.page.evaluate(() => window.api.settings.update({ editor: { autoSaveDelayMs: 10000 } }))
     await f.page.keyboard.type(' before-close')
-    const exit = f.app.waitForEvent('close')
-    await f.app.evaluate(({ BrowserWindow }: any) => BrowserWindow.getAllWindows()[0].close())
-    await exit
+    await closeMainWindow(f)
     expect(await fs.readFile(`${f.projects[0].path}/slides.md`, 'utf8')).toContain('Unique final draft before-close')
   } finally {
     await f.close()
@@ -38,7 +37,7 @@ async function typeAtEnd(f: any, text: string) {
     .locator('.monaco-editor')
     .first()
     .click({ position: { x: 160, y: 100 } })
-  await f.page.keyboard.press('Control+End')
+  await f.page.keyboard.press(editorKeys.documentEnd)
   await f.page.keyboard.type(text)
 }
 async function guestValue(f: any, script: string) {
@@ -87,9 +86,9 @@ test('draft, undo and view survive file/project switches while previews remain b
       .locator('.monaco-editor')
       .first()
       .click({ position: { x: 160, y: 100 } })
-    await f.page.keyboard.press('Control+z')
+    await f.page.keyboard.press(editorKeys.undo)
     await expect(f.page.locator('.monaco-editor .view-lines')).not.toContainText('Cached draft marker')
-    await f.page.keyboard.press('Control+y')
+    await f.page.keyboard.press(editorKeys.redo)
     await openProject(f, 'slides-100')
     await openProject(f, 'slides-300')
     await expect.poll(() => f.page.locator('webview').count()).toBe(2)
@@ -117,9 +116,7 @@ test('cancel keeps a dirty window alive and explicit discard preserves the origi
     await f.app.evaluate(({ dialog }: any) => {
       dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
     })
-    const closed = f.app.waitForEvent('close')
-    await f.app.evaluate(({ BrowserWindow }: any) => BrowserWindow.getAllWindows()[0].close())
-    await closed
+    await closeMainWindow(f)
     expect(await fs.readFile(`${f.projects[0].path}/slides.md`, 'utf8')).not.toContain('Do not persist this draft')
   } finally {
     await f.close()
