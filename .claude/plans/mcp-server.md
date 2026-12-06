@@ -242,7 +242,6 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
      - `electron/main.ts`: `startMcp()` chạy sau khi đăng ký IPC (lỗi chỉ ghi `diag`, không làm hỏng app). `closeCoordinator` gọi `mcpRuntime.stop()` đầu tiên.
      - Đã sửa: `tokenMatches` từ chối token rỗng. Trước đó, trong khoảng ngắn trước khi gán token, `Bearer ` (rỗng) sẽ lọt qua.
      - Settings đổi thì phải khởi động lại app mới có hiệu lực. Xoay token và đoạn config mẫu thuộc bước 7.
-   - **TIẾP THEO: bước 3** (mục 4, pha 1, chỉ đọc). Đăng ký tool trong `server.ts`, mỗi nhóm tool một file `electron/mcp/tools/*.ts`. Path phải qua `resolveProjectPath(scope, rel)` với `deniedRoots = [projectStore.getConfigDir(), app.getPath('userData')]`. Mỗi tool có timeout và trả về `isError` kèm mã lỗi. Phần còn lại của tiêu chí A6b (tool quá timeout thì server vẫn sống; `allowWrite=false` thì tool ghi bị từ chối) làm ở bước 3 và bước 6.
    - **(Ghi chú cũ, chỉ để tham khảo)**
      - Cài `@modelcontextprotocol/sdk` và `zod`.
      - Viết test A3, A6b trước (`tests/mcpHost.test.ts`, HTTP thật trên port 0), rồi code `electron/mcp/host.ts`: `createMcpHost({ token, allowWrite, registerTools })` trả về `{ listen(port), close() }`.
@@ -251,7 +250,9 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
      - Sau đó viết `electron/ipc/mcp.ipc.ts` và nối vào `main.ts`: khởi động sau khi đăng ký IPC, chỉ khi `settings.mcp.enabled` (A9); port bận thì dùng `get-port`; gọi `publishEndpoint`; khi thoát, đóng server và gọi `removeEndpoint` trong `closeCoordinator` trước `processManager.stopAll`.
      - `deniedRoots` cho `resolveProjectPath` là `[projectStore.getConfigDir(), app.getPath('userData')]`.
 3. Các tool pha 1 cùng getter compile error trong `processManager` (A5).
+   - **[XONG `9b4749d`]** Đã đăng ký 7 tool chỉ đọc (không chụp), giới hạn theo project và có timeout. Kiểm tra A4/A5 và timeout A6b trong `tests/mcpTools.test.ts`.
 4. Shim và đóng gói (A7, A8); kiểm tra trên bản `electron-builder --dir` đã đóng gói.
+   - **TIẾP THEO: bước 4.**
 5. `PreviewCapture` (A10).
 6. Pha 2: `DraftRegistry`, tool ghi, `wait_for_compile` (A6), gắn với `allowWrite`.
 7. UI Settings: bật/tắt, xoay token, đoạn config cho từng client, badge kết nối.
