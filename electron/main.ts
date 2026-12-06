@@ -41,6 +41,7 @@ let projectStore: typeof import('./services/projectStore').projectStore | null =
 let processManager: typeof import('./services/processManager').processManager | null = null
 let reportManager: typeof import('./services/reportManager').reportManager | null = null
 let mcpRuntime: import('./mcp/runtime').McpRuntime | null = null
+let mcpEdits: import('./mcp/tools/common').StudioToolServices['edits']
 
 /** Starts the local MCP server when settings.mcp.enabled is on; never blocks or breaks startup. */
 async function startMcp(): Promise<void> {
@@ -61,6 +62,7 @@ async function startMcp(): Promise<void> {
         projectStore: store,
         processManager: processes,
         userData: app.getPath('userData'),
+        edits: mcpEdits,
         onCall: (tool, projectId, ms, ok) => diag('mcp-call', { tool, projectId, ms, ok })
       })
     })
@@ -266,6 +268,15 @@ void app.whenReady().then(async () => {
   settingsIpc.registerSettingsIpc()
   const collabIpc = await import('./ipc/collab.ipc')
   collabIpc.registerCollabIpc()
+  const [{ DraftRegistry }, { collaborationService }] = await Promise.all([
+    import('./mcp/draftRegistry'),
+    import('./services/collabRuntime')
+  ])
+  mcpEdits = {
+    drafts: new DraftRegistry(() => mainWindow?.webContents),
+    writeFile: (root, file, content, beforeWrite) => collaborationService.writeFile(root, file, content, beforeWrite),
+    compileCheckpoints: new Map()
+  }
   const reportsIpc = await import('./ipc/reports.ipc')
   reportsIpc.registerReportsIpc()
   reportManager = (await import('./services/reportManager')).reportManager

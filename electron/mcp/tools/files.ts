@@ -1,6 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { getProject, projectFile, projectInput, readProjectText, toolHandler, type StudioToolServices } from './common'
+import {
+  getProject,
+  projectFile,
+  projectInput,
+  readDraftFields,
+  readProjectText,
+  toolHandler,
+  type StudioToolServices
+} from './common'
 
 export function registerFileTools(server: McpServer, services: StudioToolServices): void {
   server.registerTool(
@@ -11,7 +19,8 @@ export function registerFileTools(server: McpServer, services: StudioToolService
     },
     toolHandler(services, 'read_file', async ({ projectId, path }) => {
       const project = getProject(services, projectId)
-      return readProjectText(await projectFile(services, project.path, path))
+      const file = await projectFile(services, project.path, path)
+      return { ...(await readProjectText(file)), ...(await readDraftFields(services, file)) }
     })
   )
 }

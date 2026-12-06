@@ -33,6 +33,7 @@ type IO = {
   statFile?: (path: string) => Promise<FileStamp>
   /** Receives the full set of document paths whenever it changes, so the host can watch them. */
   watch?: (paths: string[]) => void
+  draftState?: (path: string, dirty: boolean, revision: number) => void
 }
 const isStamp = (value: unknown): value is FileStamp =>
   !!value &&
@@ -78,6 +79,7 @@ export class DocumentStore {
       }
       this.entries.set(key, entry)
       this.queueWatch()
+      this.io.draftState?.(path, false, 0)
     }
     return entry.snapshot
   }
@@ -92,7 +94,11 @@ export class DocumentStore {
     }
   }
   private update(entry: Entry, patch: Partial<DocumentSnapshot>) {
+    const revision = entry.snapshot.revision
+    const wasDirty = isDirty(entry)
     entry.snapshot = { ...entry.snapshot, ...patch }
+    if (entry.snapshot.revision !== revision || isDirty(entry) !== wasDirty)
+      this.io.draftState?.(entry.snapshot.path, isDirty(entry), entry.snapshot.revision)
     for (const fn of this.listeners.get(documentKey(entry.snapshot.path)) || []) fn()
   }
   async load(path: string, reload = false): Promise<void> {
@@ -249,6 +255,20 @@ export class DocumentStore {
       [...this.entries.entries()].filter(([key]) => keys.has(key)).map(([, e]) => this.checkDisk(e.snapshot.path))
     )
   }
+  getDraft(paths: readonly string[]): string | null {
+    for (const file of paths) {
+      const entry = this.entries.get(documentKey(file))
+      if (entry && isDirty(entry)) return entry.snapshot.content
+    }
+    return null
+  }
+  async reloadAfterExternalWrite(paths: readonly string[]): Promise<void> {
+    const keys = new Set(paths.map(documentKey))
+    await Promise.all([...this.entries].filter(([key]) => keys.has(key)).map(([, entry]) => {
+      const file = entry.snapshot.path
+      return isDirty(entry) ? this.checkDisk(file) : this.load(file, true)
+    }))
+  }
   /** Checks every document someone is currently displaying (fallback for missed watcher events). */
   async checkOpen(): Promise<void> {
     await Promise.all(
@@ -379,7 +399,10 @@ export class DocumentStore {
     }
   }
   reset() {
-    for (const e of this.entries.values()) clearTimeout(e.timer)
+    for (const e of this.entries.values()) {
+      clearTimeout(e.timer)
+      if (isDirty(e)) this.io.draftState?.(e.snapshot.path, false, e.snapshot.revision)
+    }
     this.entries.clear()
     this.listeners.clear()
     this.queueWatch()

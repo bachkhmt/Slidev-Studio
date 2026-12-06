@@ -20,7 +20,7 @@ export async function readSafeTextFile(file: string, hash = false): Promise<Safe
       return {
         kind: 'text',
         size: data.length,
-        content: new TextDecoder('utf-8', { fatal: true }).decode(data),
+        content: new TextDecoder('utf-8', { fatal: true, ignoreBOM: hash }).decode(data),
         ...(hash ? { diskHash: createHash('sha256').update(data).digest('hex') } : {})
       }
     } catch {

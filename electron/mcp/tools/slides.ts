@@ -6,6 +6,7 @@ import {
   getProject,
   projectFile,
   projectInput,
+  readDraftFields,
   readProjectText,
   relativeFile,
   ToolError,
@@ -13,7 +14,7 @@ import {
   type StudioToolServices
 } from './common'
 
-const deckInput = { ...projectInput, entryFile: z.string().optional() }
+export const deckInput = { ...projectInput, entryFile: z.string().optional() }
 
 export async function indexDeck(services: StudioToolServices, projectId: string, entryFile?: string) {
   const project = getProject(services, projectId)
@@ -22,7 +23,7 @@ export async function indexDeck(services: StudioToolServices, projectId: string,
   const entryPath = await projectFile(services, project.path, entry)
   const disk = await readProjectText(entryPath)
   const entryRelative = path.posix.normalize(entry.replace(/\\/g, '/'))
-  const index = parseSlideIndex(disk.content, entryRelative, (_entry, source) => source)
+  const index = parseSlideIndex(disk.content, entryRelative, (_entry, source) => source, true)
   return { project, entryPath, entryRelative, disk, index }
 }
 
@@ -41,7 +42,13 @@ export async function locateSlide(
   const target = await projectFile(services, root, file)
   const disk = target === deck.entryPath ? deck.disk : await readProjectText(target)
   return {
-    range: { ...range, startLine: 1, contentStartLine: 1, endLine: linesOf(disk.content).length },
+    range: {
+      ...range,
+      startLine: 1,
+      contentStartLine: 1,
+      endLine: linesOf(disk.content).length,
+      contentEndLine: linesOf(disk.content).length
+    },
     file,
     target,
     disk
@@ -49,7 +56,8 @@ export async function locateSlide(
 }
 
 const linesOf = (text: string) => text.split(/\r?\n/)
-const slideLines = (disk: string, range: SlideSourceRange) => linesOf(disk).slice(range.startLine - 1, range.endLine)
+const slideLines = (disk: string, range: SlideSourceRange) =>
+  linesOf(disk).slice(range.contentStartLine - 1, range.contentEndLine ?? range.endLine)
 
 export function registerSlideTools(server: McpServer, services: StudioToolServices): void {
   server.registerTool(
@@ -86,11 +94,18 @@ export function registerSlideTools(server: McpServer, services: StudioToolServic
       const deck = await indexDeck(services, projectId, entryFile)
       const span = deck.index[slideNo - 1]
       if (!span) throw new ToolError('SLIDE_NOT_FOUND', 'Slide number is not in the deck.')
-      const { range, file, disk } = await locateSlide(services, deck, span)
+      const { range, file, disk, target } = await locateSlide(services, deck, span)
       const content = span.src
         ? disk.content
         : slideLines(disk.content, range).join(disk.content.includes('\r\n') ? '\r\n' : '\n')
-      return { ...range, src: undefined, file, content, diskHash: disk.diskHash }
+      return {
+        ...range,
+        src: undefined,
+        file,
+        content,
+        diskHash: disk.diskHash,
+        ...(await readDraftFields(services, target))
+      }
     })
   )
 }

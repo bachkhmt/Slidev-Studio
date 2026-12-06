@@ -56,6 +56,12 @@ export interface ExportBatchResult {
 }
 
 export interface ElectronAPI {
+  documents?: {
+    state(path: string, dirty: boolean, revision: number): void
+    draftResult(id: string, text: string | null): void
+    onGetDraft(callback: (request: { id: string; paths: string[] }) => void): () => void
+    onExternalWrite(callback: (paths: string[]) => void): () => void
+  }
   reports: import('../shared/reports').ReportsAPI
   lifecycle: {
     onPrepareClose: (callback: (request: import('../shared/documents').PrepareCloseRequest) => void) => () => void

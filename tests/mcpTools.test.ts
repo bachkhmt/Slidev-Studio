@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,7 @@ import { createStudioServer } from '../electron/mcp/server'
 import { parseSlideIndex } from '../src/lib/slideIndex'
 
 const external = '# Included\n\nExternal slide\n'
+const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const deck = [
   '# First',
   ...Array.from({ length: 99 }, (_, i) => `---\n\n# Slide ${i + 2}\n\n${'Slide body '.repeat(95)}`),
@@ -21,8 +22,13 @@ describe('MCP read tools over the SDK', () => {
   let root: string
   let host: ReturnType<typeof createMcpHost>
   let client: Client
+  let allowWrite: boolean
+  let dirty: boolean
+  let compileSeq: number
   const getLogs = vi.fn()
   const onCall = vi.fn()
+  const externalWrite = vi.fn()
+  const launch = vi.fn()
 
   beforeEach(async () => {
     base = await mkdtemp(path.join(tmpdir(), 'studio-mcp-tools-'))
@@ -46,19 +52,39 @@ describe('MCP read tools over the SDK', () => {
     ])
     await symlink(path.join(base, 'other', 'slides.md'), path.join(root, 'outside.md'))
     const project = { id: 'deck', name: 'Deck', path: root, entryFiles: ['slides.md'] }
+    allowWrite = false
+    dirty = false
+    compileSeq = 11
+    externalWrite.mockReset()
+    launch.mockReset().mockResolvedValue({ port: 3030, url: 'http://127.0.0.1:3030' })
     getLogs.mockReset().mockReturnValue([{ text: '\x1b[31merror\x1b[0m', seq: 2, type: 'stderr', time: '12:00' }])
     host = createMcpHost({
       token: 'tool-test-token',
       instanceId: 'tools',
       createServer: () =>
-        createStudioServer({ allowWrite: false }, '1.0.0', {
+        createStudioServer({ allowWrite }, '1.0.0', {
           projectStore: { getProjects: () => [project], getConfigDir: () => configDir },
           processManager: {
             getLogs,
             getStatus: () => ({ status: 'running', port: 3030, url: 'http://127.0.0.1:3030' }),
             getCompileErrors: () => [
               { summary: 'Invalid syntax', file: path.join(root, 'slides.md'), line: 3, slideNo: 2 }
-            ]
+            ],
+            start: launch,
+            restart: launch,
+            getCompileSequence: () => compileSeq,
+            waitForCompile: async (_id: string, after: number) => ({ type: 'ok', seq: after + 1 })
+          },
+          edits: {
+            drafts: {
+              isDirty: () => dirty,
+              readDraft: async () => '# Draft',
+              externalWrite
+            },
+            writeFile: async (_root: string, file: string, text: string, beforeWrite: () => Promise<void>) => {
+              await beforeWrite()
+              await writeFile(file, text)
+            }
           },
           userData,
           onCall,
@@ -86,7 +112,7 @@ describe('MCP read tools over the SDK', () => {
     return { isError: result.isError === true, value: JSON.parse(content.text) }
   }
 
-  it('lists the seven read tools and returns project and process data', async () => {
+  it('lists the read tools and returns project and process data', async () => {
     const { tools } = await client.listTools()
     expect(tools.map(({ name }) => name).sort()).toEqual([
       'get_compile_errors',
@@ -95,7 +121,12 @@ describe('MCP read tools over the SDK', () => {
       'list_projects',
       'list_slides',
       'read_file',
-      'read_slide'
+      'read_slide',
+      'restart_preview',
+      'start_preview',
+      'update_slide',
+      'wait_for_compile',
+      'write_file'
     ])
     expect((await call('list_projects')).value).toEqual([
       { id: 'deck', name: 'Deck', path: root, entryFiles: ['slides.md'], status: 'running' }
@@ -179,5 +210,105 @@ describe('MCP read tools over the SDK', () => {
     getLogs.mockImplementationOnce(() => new Promise(() => {}))
     expect(await call('get_logs')).toMatchObject({ isError: true, value: { code: 'TIMEOUT' } })
     expect((await call('get_status')).value.status).toBe('running')
+  })
+
+  it('A6b: refuses every write or preview tool when allowWrite is false', async () => {
+    const args = { slideNo: 2, path: 'slides.md', content: '# Refused', expectedHash: hash(deck) }
+    for (const tool of ['update_slide', 'write_file', 'start_preview', 'restart_preview']) {
+      expect(await call(tool, args)).toMatchObject({ isError: true, value: { code: 'WRITE_DISABLED' } })
+    }
+    expect(await readFile(path.join(root, 'slides.md'), 'utf8')).toBe(deck)
+    expect(launch).not.toHaveBeenCalled()
+  })
+
+  it('A6: stale and dirty writes are refused; read results keep disk and draft separate', async () => {
+    allowWrite = true
+    expect(await call('update_slide', { slideNo: 2, content: '# Refused', expectedHash: hash('old') })).toMatchObject({
+      isError: true,
+      value: { code: 'STALE', diskHash: hash(deck) }
+    })
+    dirty = true
+    expect(await call('update_slide', { slideNo: 2, content: '# Refused', expectedHash: hash(deck) })).toMatchObject({
+      isError: true,
+      value: { code: 'EDITOR_DIRTY' }
+    })
+    expect(await call('read_file', { path: 'slides.md' })).toMatchObject({
+      value: { content: deck, diskHash: hash(deck), draft: '# Draft', draftHash: hash('# Draft') }
+    })
+    expect(await call('read_slide', { slideNo: 2 })).toMatchObject({
+      value: { diskHash: hash(deck), draft: '# Draft', draftHash: hash('# Draft') }
+    })
+    expect(externalWrite).not.toHaveBeenCalled()
+    expect(await readFile(path.join(root, 'slides.md'), 'utf8')).toBe(deck)
+  })
+
+  it('A6: replaces the slide and its frontmatter while preserving delimiters and neighbouring slides', async () => {
+    const before =
+      '---\r\ntheme: default\r\n---\r\n# One\r\n---\r\nlayout: center\r\n---\r\n# Two\r\n---\r\n# Three\r\n'
+    const file = path.join(root, 'slides.md')
+    await writeFile(file, before)
+    allowWrite = true
+    expect(
+      await call('update_slide', {
+        slideNo: 2,
+        content: '---\nlayout: cover\n---\n# New Two\n',
+        expectedHash: hash(before)
+      })
+    ).toMatchObject({ isError: false })
+    expect(await readFile(file, 'utf8')).toBe(
+      before.replace('layout: center', 'layout: cover').replace('# Two', '# New Two')
+    )
+    expect(externalWrite).toHaveBeenCalledWith(file)
+    expect(await call('wait_for_compile', { sinceSeq: 11 })).toMatchObject({ value: { type: 'ok', seq: 12 } })
+  })
+
+  it('A6: editing an empty slide does not consume the following separator', async () => {
+    const before = '# One\n---\n---\n# Three\n'
+    const file = path.join(root, 'slides.md')
+    await writeFile(file, before)
+    allowWrite = true
+    expect(await call('update_slide', { slideNo: 2, content: '# Two', expectedHash: hash(before) })).toMatchObject({
+      isError: false
+    })
+    expect(await readFile(file, 'utf8')).toBe('# One\n---\n# Two\n---\n# Three\n')
+  })
+
+  it('A6: edits a src target but not the deck and refuses to update slide 1', async () => {
+    allowWrite = true
+    const srcSlide = parseSlideIndex(deck, 'slides.md').length
+    expect(await call('update_slide', { slideNo: 1, content: '# Nope', expectedHash: hash(deck) })).toMatchObject({
+      isError: true
+    })
+    expect(
+      await call('update_slide', { slideNo: srcSlide, content: '# Updated\n', expectedHash: hash(external) })
+    ).toMatchObject({ isError: false, value: { diskHash: hash('# Updated\n') } })
+    expect(await readFile(path.join(root, 'slides.md'), 'utf8')).toBe(deck)
+    expect(await readFile(path.join(root, 'included.md'), 'utf8')).toBe('# Updated\n')
+  })
+
+  it('A6/A4: exactly one parallel guarded write succeeds and write paths stay project-scoped', async () => {
+    allowWrite = true
+    expect(
+      await call('write_file', { path: 'config/mcp/endpoint.json', content: 'no', expectedHash: hash('secret') })
+    ).toMatchObject({ isError: true, value: { code: 'PATH_DENIED' } })
+    const [a, b] = await Promise.all(
+      ['first', 'second'].map((content) =>
+        call('write_file', { path: 'included.md', content, expectedHash: hash(external) })
+      )
+    )
+    expect([a.isError, b.isError].sort()).toEqual([false, true])
+    expect(a.isError ? a.value.code : b.value.code).toBe('STALE')
+    expect(await readFile(path.join(root, 'included.md'), 'utf8')).toBe(a.isError ? 'second' : 'first')
+  })
+
+  it('uses the registered preview entry and never invokes the process for a denied path', async () => {
+    allowWrite = true
+    expect(await call('start_preview', { entryFile: 'outside.md' })).toMatchObject({
+      isError: true,
+      value: { code: 'PATH_DENIED' }
+    })
+    expect(launch).not.toHaveBeenCalled()
+    expect(await call('restart_preview')).toMatchObject({ value: { status: 'running', port: 3030 } })
+    expect(launch).toHaveBeenCalledWith('deck', root, 'slides.md', expect.objectContaining({ allowInstall: false }))
   })
 })

@@ -4,6 +4,7 @@ import type { StudioToolServices } from './tools/common'
 import { registerFileTools } from './tools/files'
 import { registerProjectTools } from './tools/projects'
 import { registerSlideTools } from './tools/slides'
+import { registerEditTools } from './tools/edits'
 
 /**
  * Builds the Slidev Studio MCP server for one request. Tools are registered here
@@ -27,5 +28,6 @@ export function createStudioServer(
   registerProjectTools(server, services)
   registerSlideTools(server, services)
   registerFileTools(server, services)
+  registerEditTools(server, context, services)
   return server
 }

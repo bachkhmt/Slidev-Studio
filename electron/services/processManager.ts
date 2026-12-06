@@ -23,6 +23,11 @@ import { patchTwoslashFloatingVue } from '../utils/slidevCompatibility'
 import { StartQueue } from './startQueue'
 
 export type ProcessStatusType = 'idle' | 'queued' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
+export interface PreviewStartOptions {
+  force?: boolean
+  allowInstall?: boolean
+}
+type CompileUpdate = { type: 'ok' | 'error'; seq: number; summary?: string }
 export interface ProcessLogLine {
   text: string
   type: 'stdout' | 'stderr'
@@ -93,6 +98,9 @@ export class ProcessManager {
   private logSequence = new Map<string, number>()
   private compileErrors = new Map<string, CompileErrorAggregator>()
   private compileErrorActive = new Map<string, Extract<CompileEvent, { type: 'error' }>[]>()
+  private compileUpdates = new Map<string, CompileUpdate>()
+  private compileListeners = new Map<string, Set<(event: CompileUpdate) => void>>()
+  private compileSequence = 0
   private pendingTrust = new Map<
     string,
     (result: { approved: boolean; ignoreScripts: boolean; choice: 'once' | 'remember' | 'cancel' }) => void
@@ -172,6 +180,7 @@ export class ProcessManager {
   }
 
   private emitCompileEvents(projectId: string, events: CompileEvent[], instance?: ProcessInstance): void {
+    if (instance && this.instances.get(projectId) !== instance) return
     for (const event of events) {
       if (event.type === 'error') {
         const open = this.compileErrorActive.get(projectId) ?? []
@@ -184,6 +193,13 @@ export class ProcessManager {
         if (this.compileErrorActive.delete(projectId)) this.send('process:compile-ok', { projectId })
         if (instance) instance.error = undefined
       }
+      const update: CompileUpdate = {
+        type: event.type,
+        seq: ++this.compileSequence,
+        ...(event.type === 'error' ? { summary: event.summary } : {})
+      }
+      this.compileUpdates.set(projectId, update)
+      for (const listener of this.compileListeners.get(projectId) ?? []) listener(update)
     }
   }
 
@@ -295,7 +311,7 @@ export class ProcessManager {
     if (aggregator) this.emitCompileEvents(projectId, aggregator.push(line), instance)
   }
 
-  private async verifyTheme(projectId: string, instance: ProcessInstance): Promise<void> {
+  private async verifyTheme(projectId: string, instance: ProcessInstance, allowInstall: boolean): Promise<void> {
     const entryPath = path.join(instance.projectPath, instance.entryFile)
     const entryText = await fs.readFile(entryPath, 'utf8')
     const theme = readTheme(entryText)
@@ -305,7 +321,7 @@ export class ProcessManager {
     if (!result.ok && result.reason === 'path-missing')
       throw new Error(`Không tìm thấy theme theo đường dẫn ${resolved.kind === 'path' ? resolved.path : theme}.`)
     if (!result.ok && result.reason === 'missing') {
-      if (!projectStore.getSettings().server.autoInstallDeps) {
+      if (!allowInstall || !projectStore.getSettings().server.autoInstallDeps) {
         throw new Error(
           `Theme ${resolved.kind === 'package' ? resolved.name : theme} chưa được cài. Hãy chạy lệnh cài package theme trong thư mục dự án.`
         )
@@ -346,12 +362,43 @@ export class ProcessManager {
     }))
   }
 
+  public getCompileSequence(projectId: string): number {
+    return this.compileUpdates.get(projectId)?.seq ?? 0
+  }
+
+  public waitForCompile(projectId: string, after: number, signal: AbortSignal): Promise<CompileUpdate> {
+    if (signal.aborted) return Promise.reject(signal.reason)
+    const latest = this.compileUpdates.get(projectId)
+    if (latest && latest.seq > after) return Promise.resolve(latest)
+    return new Promise((resolve, reject) => {
+      const listeners = this.compileListeners.get(projectId) ?? new Set<(event: CompileUpdate) => void>()
+      const settle = () => {
+        signal.removeEventListener('abort', abort)
+        listeners.delete(receive)
+        if (listeners.size === 0) this.compileListeners.delete(projectId)
+      }
+      const abort = () => {
+        settle()
+        reject(signal.reason)
+      }
+      const receive = (update: CompileUpdate) => {
+        if (update.seq <= after) return
+        settle()
+        resolve(update)
+      }
+      listeners.add(receive)
+      this.compileListeners.set(projectId, listeners)
+      signal.addEventListener('abort', abort, { once: true })
+    })
+  }
+
   public release(projectId: string): void {
     const instance = this.instances.get(projectId)
     if (instance?.pid || this.pendingStarts.has(projectId)) return
     this.instances.delete(projectId)
     this.compileErrors.delete(projectId)
     this.compileErrorActive.delete(projectId)
+    this.compileUpdates.delete(projectId)
     clearTimeout(this.logFlushTimers.get(projectId))
     this.logFlushTimers.delete(projectId)
     this.pendingLogBatches.delete(projectId)
@@ -370,7 +417,7 @@ export class ProcessManager {
     projectId: string,
     projectPath: string,
     entryFile: string,
-    options: { force?: boolean } = {}
+    options: PreviewStartOptions = {}
   ): Promise<StartResult> {
     const pending = this.pendingStarts.get(projectId)
     if (pending) {
@@ -391,7 +438,7 @@ export class ProcessManager {
     projectId: string,
     projectPath: string,
     entryFile: string,
-    options: { force?: boolean } = {}
+    options: PreviewStartOptions = {}
   ): Promise<StartResult> {
     const existing = this.instances.get(projectId)
     if (
@@ -434,7 +481,7 @@ export class ProcessManager {
       await this.slots.acquire(`${projectId}:${generation}`, instance.abortController.signal)
       instance.trust = await this.requestInstallTrust(
         projectId,
-        `Chạy Slidev: ${entryFile} (cài dependencies nếu cần)`,
+        `Chạy Slidev: ${entryFile}${options.allowInstall === false ? '' : ' (cài dependencies nếu cần)'}`,
         instance.abortController.signal
       )
       if (!instance.trust.approved) throw new Error('Đã huỷ chạy dự án chưa tin cậy.')
@@ -447,7 +494,7 @@ export class ProcessManager {
       const cliPackage = path.join(projectPath, 'node_modules', '@slidev', 'cli', 'package.json')
       const dependenciesInstalled = fs.existsSync(localBin) || fs.existsSync(cliPackage)
       if (!dependenciesInstalled) {
-        if (!server.autoInstallDeps) {
+        if (options.allowInstall === false || !server.autoInstallDeps) {
           throw new Error(
             'Dự án chưa cài Slidev CLI. Bật tự động cài dependencies hoặc chạy package manager install rồi thử lại.'
           )
@@ -466,9 +513,9 @@ export class ProcessManager {
         await this.runInstall(projectId, instance, ['install'], 'Cài dependencies', `${server.packageManager} install`)
       }
 
-      await this.verifyTheme(projectId, instance)
+      await this.verifyTheme(projectId, instance, options.allowInstall !== false)
 
-      const twoslashPatch = patchTwoslashFloatingVue(projectPath)
+      const twoslashPatch = options.allowInstall === false ? undefined : patchTwoslashFloatingVue(projectPath)
       if (twoslashPatch === 'patched') {
         this.emitLog(projectId, '[Slidev Studio] Đã áp dụng bản vá tương thích FloatingVue cho Twoslash.')
       } else if (twoslashPatch === 'unsupported') {
@@ -757,10 +804,10 @@ export class ProcessManager {
     return true
   }
 
-  public async restart(projectId: string, projectPath: string, entryFile: string): Promise<StartResult> {
+  public async restart(projectId: string, projectPath: string, entryFile: string, options?: PreviewStartOptions): Promise<StartResult> {
     await this.stop(projectId, 'restart')
     this.pendingStarts.delete(projectId)
-    return this.start(projectId, projectPath, entryFile)
+    return this.start(projectId, projectPath, entryFile, options)
   }
 
   public async recompile(projectId: string, projectPath: string, entryFile: string): Promise<StartResult> {

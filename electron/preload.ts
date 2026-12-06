@@ -1,6 +1,20 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 
 const api = {
+  documents: {
+    state: (path: string, dirty: boolean, revision: number) => ipcRenderer.send('documents:state', path, dirty, revision),
+    draftResult: (id: string, text: string | null) => ipcRenderer.send('documents:draft-result', id, text),
+    onGetDraft: (callback: (request: { id: string; paths: string[] }) => void) => {
+      const listener = (_event: unknown, request: { id: string; paths: string[] }) => callback(request)
+      ipcRenderer.on('documents:getDraft', listener)
+      return () => ipcRenderer.removeListener('documents:getDraft', listener)
+    },
+    onExternalWrite: (callback: (paths: string[]) => void) => {
+      const listener = (_event: unknown, paths: string[]) => callback(paths)
+      ipcRenderer.on('documents:external-write', listener)
+      return () => ipcRenderer.removeListener('documents:external-write', listener)
+    }
+  },
   reports: {
     compiler: () => ipcRenderer.invoke('reports:compiler'),
     installCompiler: () => ipcRenderer.invoke('reports:installCompiler'),

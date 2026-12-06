@@ -2,17 +2,44 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import path from 'node:path'
 import { z } from 'zod'
 import type { ProjectItem } from '../../services/projectStore'
-import type { ProcessLogLine, ProcessStatusType } from '../../services/processManager'
+import type { PreviewStartOptions, ProcessLogLine, ProcessStatusType } from '../../services/processManager'
 import type { CompileEvent } from '../../services/compileErrorParser'
+import { createHash } from 'node:crypto'
 import { readSafeTextFile } from '../../utils/safeTextFile'
 import { resolveProjectPath } from '../projectPath'
 
 export interface StudioToolServices {
-  projectStore: { getProjects(): Pick<ProjectItem, 'id' | 'name' | 'path' | 'entryFiles'>[]; getConfigDir(): string }
+  projectStore: {
+    getProjects(): Pick<ProjectItem, 'id' | 'name' | 'path' | 'entryFiles' | 'kind'>[]
+    getConfigDir(): string
+  }
   processManager: {
     getStatus(projectId: string): { status: ProcessStatusType; port?: number; url?: string; error?: string } | null
     getLogs(projectId: string): ProcessLogLine[] | Promise<ProcessLogLine[]>
     getCompileErrors(projectId: string): Omit<Extract<CompileEvent, { type: 'error' }>, 'type' | 'raw' | 'column'>[]
+    start?(id: string, root: string, file: string, options: PreviewStartOptions): Promise<{ port: number; url: string }>
+    restart?(
+      id: string,
+      root: string,
+      file: string,
+      options: PreviewStartOptions
+    ): Promise<{ port: number; url: string }>
+    getCompileSequence?(id: string): number
+    waitForCompile?(
+      id: string,
+      after: number,
+      signal: AbortSignal
+    ): Promise<{ type: 'ok' | 'error'; seq: number; summary?: string }>
+  }
+  edits?: {
+    drafts: {
+      isDirty(file: string): boolean
+      readDraft(file: string): Promise<string | null>
+      assertClean?(file: string): Promise<void>
+      externalWrite(file: string): void
+    }
+    writeFile(root: string, file: string, content: string, beforeWrite: () => Promise<void>): Promise<void>
+    compileCheckpoints?: Map<string, number>
   }
   userData: string
   onCall?: (tool: string, projectId: string | undefined, ms: number, ok: boolean) => void
@@ -20,6 +47,14 @@ export interface StudioToolServices {
 }
 
 export const projectInput = { projectId: z.string().min(1) }
+export const hashText = (text: string) => createHash('sha256').update(text).digest('hex')
+
+export async function readDraftFields(services: StudioToolServices, file: string) {
+  const drafts = services.edits?.drafts
+  if (!drafts?.isDirty(file)) return {}
+  const text = await drafts.readDraft(file).catch(() => null)
+  return text === null ? { draftUnavailable: true } : { draft: text, draftHash: hashText(text) }
+}
 
 export class ToolError extends Error {
   constructor(
