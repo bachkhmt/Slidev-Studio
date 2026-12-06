@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs-extra'
+import { realpathSync } from 'node:fs'
 import path from 'path'
 import os from 'os'
 const roots = vi.hoisted(() => ({ project: '', config: '' }))
@@ -13,7 +14,8 @@ import {
 } from '../electron/utils/pathGuard'
 const dirs: string[] = []
 function setup() {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-path-')))
+  // Native realpath matches the guard and expands Windows 8.3 short names (RUNNER~1).
+  const dir = realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-path-')))
   dirs.push(dir)
   roots.project = path.join(dir, 'project')
   roots.config = path.join(dir, 'config')
