@@ -5,12 +5,15 @@ directories:
   buildResources: build
 files:
   - out/**/*
+  - '!out/mcp/**'
   - package.json
 extraResources:
   - from: build/icon.png
     to: icon.png
   - from: electron/templates
     to: templates
+  - from: out/mcp/shim.cjs
+    to: mcp/shim.cjs
 mac:
   target:
     - target: dir
