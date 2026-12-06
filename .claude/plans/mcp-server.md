@@ -234,7 +234,16 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
      - `removeEndpoint` chỉ xoá file nếu instanceId khớp.
      - `tokenMatches(token, authorizationHeader)` so sánh bằng `timingSafeEqual`.
      - Test: `tests/mcpEndpoint.test.ts`.
-   - **CÒN LẠI, bắt đầu từ đây:**
+   - **[XONG `068df76` + commit runtime kế tiếp] Host, runtime và phần nối vào main. Bước 2 coi như xong, chỉ còn `mcp.ipc.ts` (chuyển sang bước 7).**
+     - SDK `@modelcontextprotocol/sdk@1.32.2`, `zod@4.6.7`. Import dùng đường dẫn `…/server/mcp.js` và `…/server/streamableHttp.js`.
+     - `electron/mcp/host.ts`: `createMcpHost({ token, instanceId, createServer, maxConcurrent=4, maxBodyBytes=2MB })` → `{ listen, close, setToken, setInstanceId, address }`. Test A3/A6b (21 test, có cả bài dùng SDK client thật) trong `tests/mcpHost.test.ts`.
+     - `electron/mcp/runtime.ts`: `startMcpRuntime({ settings, configDir, appVersion, createServer(context) })` trả về `null` khi tắt (A9). Port bận thì dùng port 0. Gọi `publishEndpoint`, rồi `setToken`. Test trong `tests/mcpRuntime.test.ts`.
+     - `electron/mcp/server.ts`: `createStudioServer(context, appVersion)`. **Hiện CHƯA CÓ TOOL nào**, bước 3 sẽ đăng ký tool ở đây. `context.allowWrite` dùng cho tool ghi.
+     - `electron/main.ts`: `startMcp()` chạy sau khi đăng ký IPC (lỗi chỉ ghi `diag`, không làm hỏng app). `closeCoordinator` gọi `mcpRuntime.stop()` đầu tiên.
+     - Đã sửa: `tokenMatches` từ chối token rỗng. Trước đó, trong khoảng ngắn trước khi gán token, `Bearer ` (rỗng) sẽ lọt qua.
+     - Settings đổi thì phải khởi động lại app mới có hiệu lực. Xoay token và đoạn config mẫu thuộc bước 7.
+   - **TIẾP THEO: bước 3** (mục 4, pha 1, chỉ đọc). Đăng ký tool trong `server.ts`, mỗi nhóm tool một file `electron/mcp/tools/*.ts`. Path phải qua `resolveProjectPath(scope, rel)` với `deniedRoots = [projectStore.getConfigDir(), app.getPath('userData')]`. Mỗi tool có timeout và trả về `isError` kèm mã lỗi. Phần còn lại của tiêu chí A6b (tool quá timeout thì server vẫn sống; `allowWrite=false` thì tool ghi bị từ chối) làm ở bước 3 và bước 6.
+   - **(Ghi chú cũ, chỉ để tham khảo)**
      - Cài `@modelcontextprotocol/sdk` và `zod`.
      - Viết test A3, A6b trước (`tests/mcpHost.test.ts`, HTTP thật trên port 0), rồi code `electron/mcp/host.ts`: `createMcpHost({ token, allowWrite, registerTools })` trả về `{ listen(port), close() }`.
      - Thứ tự kiểm tra request: path và method (chỉ `POST /mcp`, cùng `GET /mcp/health` không cần token và chỉ trả về `{ instanceId }`; các trường hợp khác 404/405) → `Host` phải là `127.0.0.1:<port>` hoặc `localhost:<port>` → có `Origin` thì 403 → `tokenMatches` (sai thì 401) → body > 2 MB thì 413 → quá 4 request đồng thời thì 503 `BUSY`.
