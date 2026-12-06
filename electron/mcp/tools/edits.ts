@@ -32,11 +32,12 @@ function replaceSlide(text: string, start: number, end: number, next: string): s
   const prefix = lines.slice(0, start - 1).join('')
   const suffix = lines.slice(end).join('')
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
-  const replacement = next
-    .replace(/^\s*---[ \t]*\r?\n(?=[\s\S]*?^---[ \t]*\r?$)/m, (match, offset) => (offset === 0 ? '' : match))
-    .replace(/\r?\n/g, newline)
-  const boundary = suffix && replacement && !replacement.endsWith('\n') ? newline : ''
-  return prefix + replacement + boundary + suffix
+  const opening = /^\s*---[ \t]*\r?\n(?=[\s\S]*?^---[ \t]*\r?$)/m.exec(next)
+  const hasFrontmatter = opening?.index === 0
+  const replacement = (hasFrontmatter ? next.slice(opening[0].length) : next).replace(/\r?\n/g, newline)
+  const leadingBlank = !hasFrontmatter && !/^[ \t]*\r?\n/.test(replacement) ? newline : ''
+  const trailingNewline = suffix && replacement && !replacement.endsWith('\n') ? newline : ''
+  return prefix + leadingBlank + replacement + trailingNewline + suffix
 }
 
 async function save(

@@ -262,22 +262,48 @@ describe('MCP read tools over the SDK', () => {
     expect(await call('wait_for_compile', { sinceSeq: 11 })).toMatchObject({ value: { type: 'ok', seq: 12 } })
   })
 
-  it('A6: editing an empty slide does not consume the following separator', async () => {
-    const before = '# One\n---\n---\n# Three\n'
+  it.each([
+    { name: 'ordinary slide', body: '\n# Two\n\n', replacement: '# Updated', expected: '\n# Updated\n' },
+    { name: 'empty slide', body: '\n', replacement: '# Updated', expected: '\n# Updated\n' },
+    { name: 'cleared slide', body: '\n# Two\n\n', replacement: '', expected: '\n' },
+    {
+      name: 'frontmatter removed',
+      body: 'layout: center\n---\n# Two\n',
+      replacement: '# Updated',
+      expected: '\n# Updated\n'
+    }
+  ])('A6: preserves Slidev delimiters before a src slide ($name)', async ({ body, replacement, expected }) => {
+    const prefix = '---\ntheme: default\n---\n# One\n\n---\n'
+    const suffix = '---\nsrc: ./included.md\n---\n'
+    const before = prefix + body + suffix
     const file = path.join(root, 'slides.md')
     await writeFile(file, before)
     allowWrite = true
-    expect(await call('update_slide', { slideNo: 2, content: '# Two', expectedHash: hash(before) })).toMatchObject({
+    expect(await call('update_slide', { slideNo: 2, content: replacement, expectedHash: hash(before) })).toMatchObject({
       isError: false
     })
-    expect(await readFile(file, 'utf8')).toBe('# One\n---\n# Two\n---\n# Three\n')
+    expect(await readFile(file, 'utf8')).toBe(prefix + expected + suffix)
+    expect(await readFile(path.join(root, 'included.md'), 'utf8')).toBe(external)
+  })
+
+  it('A6: preserves the plain delimiter when updating the last slide', async () => {
+    const prefix = '# One\n\n---\n'
+    const before = prefix + '\n# Two\n'
+    const file = path.join(root, 'slides.md')
+    await writeFile(file, before)
+    allowWrite = true
+    expect(await call('update_slide', { slideNo: 2, content: '# Updated', expectedHash: hash(before) })).toMatchObject({
+      isError: false
+    })
+    expect(await readFile(file, 'utf8')).toBe(prefix + '\n# Updated')
   })
 
   it('A6: edits a src target but not the deck and refuses to update slide 1', async () => {
     allowWrite = true
     const srcSlide = parseSlideIndex(deck, 'slides.md').length
     expect(await call('update_slide', { slideNo: 1, content: '# Nope', expectedHash: hash(deck) })).toMatchObject({
-      isError: true
+      isError: true,
+      value: { code: 'HEADMATTER' }
     })
     expect(
       await call('update_slide', { slideNo: srcSlide, content: '# Updated\n', expectedHash: hash(external) })
