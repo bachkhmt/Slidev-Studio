@@ -259,9 +259,10 @@ Cổng cuối: `npm test`, `npm run typecheck`, `npm run lint`, `npm run test:e2
    - **[XONG `b5cc970`]** Draft registry, tool ghi có guard và checkpoint compile; kiểm tra A6 và phần từ chối ghi A6b trong `tests/mcpTools.test.ts`.
    - **[SỬA `e707a0f`]** `update_slide` giữ dòng trống sau dấu phân cách slide thường và xuống dòng trước dấu phân cách tiếp theo. Test SDK bao phủ slide cạnh `src:`, slide rỗng, frontmatter, slide đầu và cuối.
    - **[SỬA `0fd4f54`]** Preview khởi chạy mặc định với `--log info` để nhận sự kiện HMR cho `wait_for_compile`. Giữ mức log do người dùng đặt; mức thấp hơn có thể làm timeout khi HMR thành công. Khởi động lại preview đang chạy để dùng mặc định mới.
+   - **[SỬA `196fbde`]** Gộp log HMR/compile trong cửa sổ yên 500 ms; lỗi transform hoặc reload trong cùng đợt được ưu tiên hơn HMR. Chốt lỗi đã nhận trước khi lấy checkpoint ghi mới để không trả lại lỗi cũ. Hai ca hồi quy nằm trong `tests/processManager.test.ts`.
 7. UI Settings: bật/tắt, xoay token, đoạn config cho từng client, badge kết nối.
    - **[XONG `ede8120`]** Bật/tắt MCP không cần khởi động lại, xoay token, sao chép cấu hình Claude Code/Codex và hiển thị lần gọi gần nhất. Kiểm tra điều khiển trong `tests/mcpControls.test.ts`.
-   - **TIẾP THEO:** giữ PR #5 ở dạng draft, kiểm tra lại vòng lặp MCP ghi → HMR → `wait_for_compile` trên preview Electron và theo dõi CI/review.
+   - **TIẾP THEO:** giữ PR #5 ở dạng draft, kiểm tra lại vòng lặp MCP ghi lỗi Vue → nhận `error` → sửa → nhận `ok` trên preview Electron đóng gói và theo dõi CI/review.
 8. A11 và A12, cổng cuối, reviewer.
    - Bỏ qua theo phạm vi ticket. Không chạy Electron e2e.
 
