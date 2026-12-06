@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { execa } from 'execa'
 // @ts-expect-error shared ESM fixture
 import { launchFixture } from '../../scripts/desktop-fixture.mjs'
+import { editorKeys } from './helpers'
 
 test('team UI selects, drafts, submits, syncs and resolves conflicts without editing another section', async () => {
   const f = await launchFixture({ offline: true })
@@ -92,6 +93,7 @@ test('team UI selects, drafts, submits, syncs and resolves conflicts without edi
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const remote = `http://127.0.0.1:${(server.address() as any).port}/team.git`
     await git(root, ['remote', 'add', 'origin', remote])
+    await git(root, ['config', `http.${remote}.proxy`, ''])
     const runtime = (await fs.readdir('out/main/chunks')).find((name) => name.startsWith('collabRuntime-'))!
     await f.app.evaluate(
       async (_electron: any, url: string) => {
@@ -116,7 +118,7 @@ test('team UI selects, drafts, submits, syncs and resolves conflicts without edi
     await expect(f.page.locator('.monaco-editor')).toBeVisible()
     const type = async (text: string, replace = false) => {
       await f.page.locator('.monaco-editor').click({ position: { x: 160, y: 100 } })
-      await f.page.keyboard.press(replace ? 'Control+a' : 'Control+End')
+      await f.page.keyboard.press(replace ? editorKeys.selectAll : editorKeys.documentEnd)
       await f.page.keyboard.type(text)
     }
     await type('\nDraft from Alice')
@@ -140,7 +142,8 @@ test('team UI selects, drafts, submits, syncs and resolves conflicts without edi
       'main'
     ])
     const leader = path.join(f.root, 'leader')
-    await git(f.root, ['clone', remote, leader])
+    await git(f.root, ['-c', `http.${remote}.proxy=`, 'clone', remote, leader])
+    await git(leader, ['config', `http.${remote}.proxy`, ''])
     await identity(leader)
     await fs.writeFile(path.join(leader, 'sections/02-analysis.md'), '# Updated by Bob\n')
     await git(leader, ['add', '.'])

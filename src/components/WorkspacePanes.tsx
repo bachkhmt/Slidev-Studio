@@ -28,22 +28,23 @@ export function WorkspacePanes({
     isConsoleOpen,
     setConsoleVisibility,
     resetHorizontalLayout,
-    resetVerticalLayout
+    resetVerticalLayout,
+    saveHorizontalLayout,
+    saveVerticalLayout
   } = layout
   return (
     <>
       <PanelGroup
-        key={projectId}
         ref={verticalGroupRef}
         direction="vertical"
-        autoSaveId={`workspace-v-${projectId}`}
+        onLayout={saveVerticalLayout}
         className="flex-1 min-h-0 min-w-0"
       >
         <Panel defaultSize={100} minSize={40} className="min-h-0 min-w-0 overflow-hidden">
           <PanelGroup
             ref={horizontalGroupRef}
             direction="horizontal"
-            autoSaveId={`workspace-h-${projectId}`}
+            onLayout={saveHorizontalLayout}
             className="h-full w-full min-h-0 min-w-0"
           >
             <Panel

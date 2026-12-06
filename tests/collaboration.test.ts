@@ -107,7 +107,8 @@ afterAll(async () => {
 })
 async function clone(): Promise<string> {
   const dir = path.join(temp, `clone-${++counter}`)
-  await git(temp, ['clone', origin, dir])
+  await git(temp, ['-c', `http.${origin}.proxy=`, 'clone', origin, dir])
+  await git(dir, ['config', `http.${origin}.proxy`, ''])
   await setupIdentity(dir)
   return dir
 }

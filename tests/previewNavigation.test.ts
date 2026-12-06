@@ -48,4 +48,15 @@ describe('preview lifecycle navigation', () => {
       nextUrl: 'http://localhost:3030/5?clicks=2'
     })
   })
+  it('switches between vertical and horizontal scroll without reloading overview', () => {
+    expect(
+      decidePreviewNavigation({
+        ...input,
+        assignedUrl: 'http://localhost:3030/overview?mode=preview&slideNo=2',
+        previousMode: 'scroll-vertical',
+        navMode: 'scroll-horizontal',
+        currentSlide: 5
+      }).action
+    ).toBe('none')
+  })
 })

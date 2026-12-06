@@ -1,4 +1,5 @@
-import { ArrowLeft, X } from 'lucide-react'
+import { ArrowLeft, FileText, X } from 'lucide-react'
+import { isReportKind } from '../../shared/projectKinds'
 import { useProcessStatus } from '../state/processStore'
 import type { OpenTab } from '../pages/ProjectWorkspace'
 export function WorkspaceTabBar({
@@ -15,49 +16,64 @@ export function WorkspaceTabBar({
   onGoHome: () => void
 }) {
   return (
-    <>
-      {' '}
-      <div className="app-chrome flex items-center bg-slate-900 border-b border-slate-800 px-2 pt-1.5 gap-1 overflow-x-auto select-none">
-        <button
-          onClick={onGoHome}
-          title="Về màn hình chính (Home Dashboard)"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg bg-slate-800/50 hover:bg-slate-800 text-slate-400 hover:text-slate-50 text-xs font-medium transition-colors mr-1 shrink-0"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Home</span>
-        </button>
+    <div
+      role="tablist"
+      aria-label="Dự án đang mở"
+      className="app-chrome flex items-center bg-slate-900 border-b border-slate-800 px-2 pt-1.5 gap-1 overflow-x-auto select-none"
+    >
+      <button
+        onClick={onGoHome}
+        title="Về màn hình chính (Home Dashboard)"
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg bg-slate-800/50 hover:bg-slate-800 text-slate-400 hover:text-slate-50 text-xs font-medium transition-colors mr-1 shrink-0"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        <span>Home</span>
+      </button>
 
-        {openTabs.map((tab) => {
-          const isActive = tab.project.id === activeTabId
-          return (
-            <div
-              key={tab.project.id}
-              onClick={() => onSelectTab(tab.project.id)}
-              className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-lg text-xs cursor-pointer border-t-2 transition-all shrink-0 max-w-[220px] ${
-                isActive
-                  ? 'bg-slate-950 border-blue-500 text-slate-100 font-medium shadow-sm'
-                  : 'bg-slate-900/60 border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
-              }`}
-            >
+      {openTabs.map((tab) => {
+        const isActive = tab.project.id === activeTabId
+        return (
+          <div
+            key={tab.project.id}
+            role="tab"
+            aria-label={tab.project.name}
+            aria-selected={isActive}
+            tabIndex={0}
+            onClick={() => onSelectTab(tab.project.id)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onSelectTab(tab.project.id)
+              }
+            }}
+            className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-lg text-xs cursor-pointer border-t-2 transition-all shrink-0 max-w-[220px] ${
+              isActive
+                ? 'bg-slate-950 border-blue-500 text-slate-100 font-medium shadow-sm'
+                : 'bg-slate-900/60 border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+            }`}
+          >
+            {isReportKind(tab.project.kind) ? (
+              <FileText className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+            ) : (
               <TabStatus tab={tab} />
+            )}
 
-              <span className="truncate">{tab.project.name}</span>
+            <span className="truncate">{tab.project.name}</span>
 
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onCloseTab(tab.project.id)
-                }}
-                title="Đóng tab này"
-                className="p-0.5 rounded hover:bg-slate-800 opacity-60 group-hover:opacity-100 text-slate-400 hover:text-slate-50"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          )
-        })}
-      </div>
-    </>
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                onCloseTab(tab.project.id)
+              }}
+              title="Đóng tab này"
+              className="p-0.5 rounded hover:bg-slate-800 opacity-60 group-hover:opacity-100 text-slate-400 hover:text-slate-50"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

@@ -3,6 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 // @ts-expect-error shared ESM fixture
 import { launchFixture } from '../../scripts/desktop-fixture.mjs'
+import { editorKeys } from './helpers'
 
 test('Markdown report creates and exports PDF offline without Node, npm or Tectonic', async () => {
   const f = await launchFixture({ offline: true, environment: { PATH: '' } })
@@ -26,7 +27,7 @@ test('Markdown report creates and exports PDF offline without Node, npm or Tecto
     expect(await f.page.evaluate((id) => window.api.process.getStatus(id), project.id)).toBeNull()
     const before = await f.page.evaluate((id) => window.api.reports.status(id), project.id)
     await f.page.locator('.monaco-editor').click({ position: { x: 160, y: 100 } })
-    await f.page.keyboard.press('Control+End')
+    await f.page.keyboard.press(editorKeys.documentEnd)
     await f.page.keyboard.type('\n\nNote: saved directly from Markdown.\n')
     await expect
       .poll(
@@ -59,9 +60,10 @@ test('Markdown report creates and exports PDF offline without Node, npm or Tecto
     await f.page.screenshot({ path: 'reports/exports/markdown/workspace.png' })
     await f.page.evaluate(() => window.api.settings.update({ editor: { autoSave: 'off' } }))
     const source = await fs.readFile(path.join(project.path, 'main.md'), 'utf8')
+    await f.app.evaluate(({ clipboard }: any, text: string) => clipboard.writeText(text), source.replace(/^title:.*$/m, 'title: ['))
     await f.page.locator('.monaco-editor').click({ position: { x: 160, y: 100 } })
-    await f.page.keyboard.press('Control+a')
-    await f.page.keyboard.insertText(source.replace(/^title:.*$/m, 'title: ['))
+    await f.page.keyboard.press(editorKeys.selectAll)
+    await f.page.keyboard.press(editorKeys.paste)
     await f.page.getByRole('button', { name: 'Lưu & cập nhật PDF', exact: true }).click()
     await expect(f.page.getByRole('alert').filter({ hasText: 'chưa hợp lệ' })).toBeVisible({ timeout: 30000 })
     expect((await fs.readFile(path.join(project.path, '.studio-report/main.pdf'))).equals(good)).toBe(true)

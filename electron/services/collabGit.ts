@@ -4,6 +4,7 @@ import path from 'path'
 import os from 'os'
 import { branchFor, isSectionFile, parseManifest, type CollabManifest, type CollabSection } from '../../shared/collab'
 import { projectFile, validateSectionMarkdown } from './collabProject'
+import { samePath } from '../utils/path'
 
 export type GitCredentials = { login: string; token: string }
 export class CollabGit {
@@ -96,7 +97,8 @@ export class CollabGit {
 
   async verifyRoot(): Promise<void> {
     const top = (await this.run(['rev-parse', '--show-toplevel'])).trim()
-    if ((await fs.realpath(top)) !== (await fs.realpath(this.root)))
+    // Native realpath expands Windows 8.3 short names (RUNNER~1) that git never reports.
+    if (!samePath(top, this.root))
       throw new Error('Thư mục dự án phải là gốc của repository Git.')
   }
   async branch(): Promise<string> {

@@ -1,5 +1,38 @@
-import { useRef, useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import type { ImperativePanelHandle, ImperativePanelGroupHandle } from 'react-resizable-panels'
+const DEFAULT_HORIZONTAL = [18, 41, 41]
+const DEFAULT_CONSOLE_SIZE = 25
+const horizontalKey = (projectId: string) => `slidev-layout-h-${projectId}`
+const consoleSizeKey = (projectId: string) => `slidev-console-size-${projectId}`
+
+function validLayout(value: unknown, length: number): number[] | null {
+  if (!Array.isArray(value) || value.length !== length) return null
+  if (!value.every((size) => typeof size === 'number' && Number.isFinite(size) && size >= 0)) return null
+  const total = value.reduce((sum: number, size: number) => sum + size, 0)
+  return Math.abs(total - 100) < 1 ? value : null
+}
+
+/** Saved horizontal layout, falling back to the format react-resizable-panels' autoSaveId used to write. */
+function readHorizontalLayout(projectId: string): number[] | null {
+  try {
+    const own = validLayout(JSON.parse(localStorage.getItem(horizontalKey(projectId)) || 'null'), 3)
+    if (own) return own
+    const legacy = JSON.parse(localStorage.getItem(`react-resizable-panels:workspace-h-${projectId}`) || 'null')
+    for (const entry of Object.values(legacy || {})) {
+      const layout = validLayout((entry as { layout?: unknown })?.layout, 3)
+      if (layout) return layout
+    }
+  } catch {
+    /* Corrupt entries fall back to the default layout. */
+  }
+  return null
+}
+
+function readConsoleSize(projectId: string): number {
+  const size = Number(localStorage.getItem(consoleSizeKey(projectId)))
+  return size >= 10 && size <= 60 ? size : DEFAULT_CONSOLE_SIZE
+}
+
 export function useWorkspaceLayout(projectId: string) {
   const [isFileTreeCollapsed, setIsFileTreeCollapsed] = useState<boolean>(false)
   const [consoleVisibility, setConsoleVisibility] = useState(() => ({
@@ -13,6 +46,24 @@ export function useWorkspaceLayout(projectId: string) {
   const consolePanelRef = useRef<ImperativePanelHandle>(null)
   const horizontalGroupRef = useRef<ImperativePanelGroupHandle>(null)
   const verticalGroupRef = useRef<ImperativePanelGroupHandle>(null)
+  // Read during render, before the panel groups can report (and save) the previous project's layout.
+  const savedHorizontal = useMemo(() => (projectId ? readHorizontalLayout(projectId) : null), [projectId])
+  useLayoutEffect(() => {
+    horizontalGroupRef.current?.setLayout(savedHorizontal ?? DEFAULT_HORIZONTAL)
+  }, [projectId, savedHorizontal])
+  const saveHorizontalLayout = useCallback(
+    (sizes: number[]) => {
+      if (projectId) localStorage.setItem(horizontalKey(projectId), JSON.stringify(sizes))
+    },
+    [projectId]
+  )
+  const saveVerticalLayout = useCallback(
+    (sizes: number[]) => {
+      const consoleSize = sizes[1]
+      if (projectId && consoleSize >= 10) localStorage.setItem(consoleSizeKey(projectId), String(consoleSize))
+    },
+    [projectId]
+  )
   useEffect(() => {
     if (!projectId) return
     const open = localStorage.getItem(`slidev-console-open-${projectId}`) === 'true'
@@ -24,7 +75,9 @@ export function useWorkspaceLayout(projectId: string) {
     const panel = consolePanelRef.current
     if (!panel) return
     if (isConsoleOpen) {
-      if (panel.isCollapsed()) panel.expand(25)
+      const size = readConsoleSize(projectId)
+      if (panel.isCollapsed()) panel.expand(size)
+      verticalGroupRef.current?.setLayout([100 - size, size])
     } else if (!panel.isCollapsed()) {
       panel.collapse()
     }
@@ -71,6 +124,8 @@ export function useWorkspaceLayout(projectId: string) {
     isConsoleOpen,
     setConsoleVisibility,
     setConsoleOpen,
+    saveHorizontalLayout,
+    saveVerticalLayout,
     resetHorizontalLayout,
     resetVerticalLayout
   }

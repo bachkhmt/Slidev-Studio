@@ -36,7 +36,6 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
     serverRestartNeeded,
     setServerRestartNeeded,
     sourceToast,
-    setSourceToast,
     layout,
     fileTreePanelRef,
     isFileTreeCollapsed,
@@ -84,21 +83,9 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
       <WorkspaceTabBar
         openTabs={openTabs}
         activeTabId={activeTabId}
-        onSelectTab={(id) => {
-          void Promise.resolve(editorRef.current?.flush())
-            .then(() => onSelectTab(id))
-            .catch((error) => setSourceToast(error.message))
-        }}
-        onCloseTab={(id) => {
-          void Promise.resolve(editorRef.current?.flush())
-            .then(() => onCloseTab(id))
-            .catch((error) => setSourceToast(error.message))
-        }}
-        onGoHome={() => {
-          void Promise.resolve(editorRef.current?.flush())
-            .then(onGoHome)
-            .catch((error) => setSourceToast(error.message))
-        }}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        onGoHome={onGoHome}
       />
 
       <WorkspaceToolbar
@@ -120,11 +107,7 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
         setIsExportOpen={setIsExportOpen}
         isConsoleOpen={isConsoleOpen}
         setConsoleOpen={setConsoleOpen}
-        onOpenSettings={() => {
-          void Promise.resolve(editorRef.current?.flush())
-            .then(onOpenSettings)
-            .catch((error) => setSourceToast(error.message))
-        }}
+        onOpenSettings={onOpenSettings}
       />
 
       <CollaborationBar

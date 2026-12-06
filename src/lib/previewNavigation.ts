@@ -33,6 +33,7 @@ export function decidePreviewNavigation(input: PreviewNavigationInput) {
   const root = (input.url || '').replace(/\/$/, '')
   if (!root) return { action: 'none' as const, nextUrl: '', nextLoadedUrl: input.loadedUrl }
   const modeChanged = input.previousMode !== input.navMode
+  const routeModeChanged = (input.previousMode === 'paged') !== (input.navMode === 'paged')
   const slide = Math.max(1, input.restoreSlideNo || input.currentSlide || 1)
   const nextUrl =
     !modeChanged && input.navMode === 'paged' && input.restoreSuffix
@@ -44,7 +45,7 @@ export function decidePreviewNavigation(input: PreviewNavigationInput) {
     input.guestReady &&
     input.status === 'running' &&
     !!root &&
-    (input.loadedUrl !== input.url || !input.assignedUrl || (modeChanged && input.assignedUrl !== nextUrl))
+    (input.loadedUrl !== input.url || !input.assignedUrl || (routeModeChanged && input.assignedUrl !== nextUrl))
   return {
     action: assign ? ('assign' as const) : ('none' as const),
     nextUrl,
