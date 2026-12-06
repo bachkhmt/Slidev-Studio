@@ -6,6 +6,10 @@ import chokidar from 'chokidar'
 import path from 'path'
 import { assertInsideAllowedRootAsync } from '../utils/pathGuard'
 import { atomicWriteFile } from '../utils/atomicWrite'
+import { guardedWrite } from '../utils/guardedWrite'
+import { createPathBatcher } from '../utils/pathBatcher'
+import { isFileStamp } from '../utils/staleCheck'
+import type { FileStamp } from '../../shared/documents'
 import { projectStore } from '../services/projectStore'
 import { collaborationService } from '../services/collabRuntime'
 
@@ -105,18 +109,16 @@ export function registerFsIpc(): void {
       ignored: (file) => file.split(path.sep).some((part) => IGNORED_NAMES.has(part)),
       awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 }
     })
-    let timer: NodeJS.Timeout | undefined
+    // Collect every path in the debounce window; emitting only the last one drops changes.
+    const batch = createPathBatcher(150, (paths) => {
+      if (!event.sender.isDestroyed()) event.sender.send('fs:changed', { root, path: paths[paths.length - 1], paths })
+    })
     const close = async () => {
-      if (timer) clearTimeout(timer)
+      batch.dispose()
       await watcher.close()
     }
     watchers.set(event.sender.id, { root, close })
-    watcher.on('all', (_kind, file) => {
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => {
-        if (!event.sender.isDestroyed()) event.sender.send('fs:changed', { root, path: file })
-      }, 150)
-    })
+    watcher.on('all', (_kind, file) => batch.add(file))
     if (!watcherOwners.has(id)) {
       watcherOwners.add(id)
       event.sender.once('destroyed', () => {
@@ -135,6 +137,59 @@ export function registerFsIpc(): void {
     const current = watchers.get(id)
     await current?.close()
     if (watchers.get(id) === current) watchers.delete(id)
+  })
+  // Watches the exact files open in the editor, independent of the file-tree root, so
+  // external edits (agents, other tools) reach every open document in every project.
+  const documentWatchers = new Map<number, { version: number; close: () => Promise<void> }>()
+  const documentWatcherOwners = new Set<number>()
+  // Monotonic across all calls: a per-entry counter would restart after the entry is
+  // deleted and let a slow, superseded call install a second watcher.
+  let documentWatchVersion = 0
+  ipcMain.handle('fs:watchDocuments', async (event, paths: unknown) => {
+    const id = event.sender.id
+    const version = ++documentWatchVersion
+    const previous = documentWatchers.get(id)
+    documentWatchers.set(id, { version, close: async () => {} })
+    await previous?.close()
+    const requested = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
+    const resolved = await Promise.all(
+      requested.map(async (p) => [await assertInsideAllowedRootAsync(p, 'read').catch(() => null), p] as const)
+    )
+    if (documentWatchers.get(id)?.version !== version || event.sender.isDestroyed()) return
+    // Report changes with the renderer's own spelling of each path.
+    const byCanonical = new Map<string, string>()
+    for (const [canonical, original] of resolved) if (canonical) byCanonical.set(canonical, original)
+    const safe = [...byCanonical.keys()]
+    if (!safe.length) {
+      documentWatchers.delete(id)
+      return
+    }
+    const watcher = chokidar.watch(safe, {
+      ignoreInitial: true,
+      awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 }
+    })
+    const batch = createPathBatcher(150, (changed) => {
+      if (!event.sender.isDestroyed()) event.sender.send('fs:documents-changed', { paths: changed })
+    })
+    watcher.on('all', (_kind, file) => batch.add(byCanonical.get(file) ?? file))
+    const close = async () => {
+      batch.dispose()
+      await watcher.close()
+    }
+    if (documentWatchers.get(id)?.version !== version) {
+      await close()
+      return
+    }
+    documentWatchers.set(id, { version, close })
+    if (!documentWatcherOwners.has(id)) {
+      documentWatcherOwners.add(id)
+      event.sender.once('destroyed', () => {
+        documentWatcherOwners.delete(id)
+        const current = documentWatchers.get(id)
+        documentWatchers.delete(id)
+        void current?.close()
+      })
+    }
   })
   ipcMain.handle('fs:create', async (_event, file: string, directory: boolean) => {
     const safe = await assertInsideAllowedRootAsync(file, 'write'),
@@ -209,20 +264,27 @@ export function registerFsIpc(): void {
     return fs.readFile(await assertInsideAllowedRootAsync(filePath, 'read'), 'utf8')
   })
 
-  ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string): Promise<boolean> => {
-    const safePath = await assertInsideAllowedRootAsync(filePath, 'write')
-    await assertTextWrite(safePath, content)
-    const projects = [...projectStore.getProjects()].sort((a, b) => b.path.length - a.path.length)
-    for (const project of projects) {
-      const relative = path.relative(project.path, safePath)
-      if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-        await collaborationService.writeFile(project.path, safePath, content)
-        return true
-      }
+  ipcMain.handle(
+    'fs:writeFile',
+    async (_event, filePath: string, content: string, expectedStamp?: unknown): Promise<FileStamp> => {
+      const safePath = await assertInsideAllowedRootAsync(filePath, 'write')
+      await assertTextWrite(safePath, content)
+      const expected = isFileStamp(expectedStamp) ? expectedStamp : undefined
+      const projects = [...projectStore.getProjects()].sort((a, b) => b.path.length - a.path.length)
+      const project = projects.find((item) => {
+        const relative = path.relative(item.path, safePath)
+        return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+      })
+      // Stamp comparison and write happen under one per-file lock (compare-and-swap).
+      return guardedWrite(safePath, content, expected, async (beforeWrite) => {
+        if (project) await collaborationService.writeFile(project.path, safePath, content, beforeWrite)
+        else {
+          await beforeWrite()
+          await atomicWriteFile(safePath, content)
+        }
+      })
     }
-    await atomicWriteFile(safePath, content)
-    return true
-  })
+  )
 
   ipcMain.handle('fs:listTree', async (_event, rootPath: string): Promise<FileNode[]> => {
     const safePath = await assertInsideAllowedRootAsync(rootPath, 'read')

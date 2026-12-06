@@ -123,17 +123,24 @@ const api = {
     create: (file: string, directory: boolean) => ipcRenderer.invoke('fs:create', file, directory),
     rename: (file: string, destination: string) => ipcRenderer.invoke('fs:rename', file, destination),
     trash: (file: string) => ipcRenderer.invoke('fs:trash', file),
-    onChanged: (callback: (change: { root: string; path: string }) => void) => {
-      const listener = (_event: unknown, change: { root: string; path: string }) => callback(change)
+    onChanged: (callback: (change: { root: string; path: string; paths?: string[] }) => void) => {
+      const listener = (_event: unknown, change: { root: string; path: string; paths?: string[] }) => callback(change)
       ipcRenderer.on('fs:changed', listener)
       return () => ipcRenderer.removeListener('fs:changed', listener)
+    },
+    watchDocuments: (paths: string[]) => ipcRenderer.invoke('fs:watchDocuments', paths),
+    onDocumentsChanged: (callback: (change: { paths: string[] }) => void) => {
+      const listener = (_event: unknown, change: { paths: string[] }) => callback(change)
+      ipcRenderer.on('fs:documents-changed', listener)
+      return () => ipcRenderer.removeListener('fs:documents-changed', listener)
     },
     readFileSafe: (filePath: string) => ipcRenderer.invoke('fs:readFileSafe', filePath),
     openExternal: (filePath: string) => ipcRenderer.invoke('fs:openExternal', filePath),
     listDirectory: (path: string) => ipcRenderer.invoke('fs:listDirectory', path),
     statFile: (path: string) => ipcRenderer.invoke('fs:statFile', path),
     readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath),
-    writeFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:writeFile', filePath, content),
+    writeFile: (filePath: string, content: string, expectedStamp?: { mtimeMs: number; size: number }) =>
+      ipcRenderer.invoke('fs:writeFile', filePath, content, expectedStamp),
     listTree: (rootPath: string) => ipcRenderer.invoke('fs:listTree', rootPath),
     showInFolder: (fullPath: string) => ipcRenderer.invoke('fs:showInFolder', fullPath)
   },

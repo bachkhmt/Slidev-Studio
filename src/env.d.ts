@@ -129,7 +129,9 @@ export interface ElectronAPI {
     create: (file: string, directory: boolean) => Promise<void>
     rename: (file: string, destination: string) => Promise<void>
     trash: (file: string) => Promise<void>
-    onChanged: (callback: (change: { root: string; path: string }) => void) => () => void
+    onChanged: (callback: (change: { root: string; path: string; paths?: string[] }) => void) => () => void
+    watchDocuments: (paths: string[]) => Promise<void>
+    onDocumentsChanged: (callback: (change: { paths: string[] }) => void) => () => void
     readFileSafe: (
       filePath: string
     ) => Promise<{ kind: 'text' | 'binary' | 'too-large'; size: number; content?: string }>
@@ -137,7 +139,11 @@ export interface ElectronAPI {
     listDirectory: (rootPath: string) => Promise<FileNode[]>
     statFile: (filePath: string) => Promise<import('../shared/documents').FileStamp>
     readFile: (filePath: string) => Promise<string>
-    writeFile: (filePath: string, content: string) => Promise<boolean>
+    writeFile: (
+      filePath: string,
+      content: string,
+      expectedStamp?: import('../shared/documents').FileStamp
+    ) => Promise<import('../shared/documents').FileStamp>
     listTree: (rootPath: string) => Promise<FileNode[]>
     showInFolder: (fullPath: string) => Promise<void>
   }

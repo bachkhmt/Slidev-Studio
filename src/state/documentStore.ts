@@ -1,5 +1,11 @@
 import type { AppSettings } from '../../shared/settings'
-import type { CloseChoice, DocumentSnapshot, FileStamp } from '../../shared/documents'
+import {
+  STALE_FILE_ERROR,
+  isStaleFileError,
+  type CloseChoice,
+  type DocumentSnapshot,
+  type FileStamp
+} from '../../shared/documents'
 import { checkSlideMarkdown } from '../lib/markdownGuard'
 
 export const documentKey = (p: string) =>
@@ -22,16 +28,41 @@ type Entry = {
 }
 type IO = {
   readFile: (path: string) => Promise<string>
-  writeFile: (path: string, text: string) => Promise<unknown>
+  /** Rejects with a STALE_FILE message when `expectedStamp` no longer matches the disk; may resolve to the new stamp. */
+  writeFile: (path: string, text: string, expectedStamp?: FileStamp) => Promise<unknown>
   statFile?: (path: string) => Promise<FileStamp>
+  /** Receives the full set of document paths whenever it changes, so the host can watch them. */
+  watch?: (paths: string[]) => void
 }
+const isStamp = (value: unknown): value is FileStamp =>
+  !!value &&
+  typeof value === 'object' &&
+  Number.isFinite((value as FileStamp).mtimeMs) &&
+  Number.isFinite((value as FileStamp).size)
+const sameStamp = (a?: FileStamp, b?: FileStamp) => !!a && !!b && a.mtimeMs === b.mtimeMs && a.size === b.size
+const isDirty = (entry: Entry) => entry.snapshot.revision !== entry.snapshot.savedRevision
+const CONFLICT_REASON = 'Tệp đã có thay đổi bên ngoài trong lúc bạn đang sửa.'
 export class DocumentStore {
   private entries = new Map<string, Entry>()
   private listeners = new Map<string, Set<() => void>>()
   private closeTask?: Promise<boolean>
   private closeScope?: string
   private settings!: AppSettings['editor']
+  private watchQueued = false
+  private watchedKey = ''
   constructor(private io: IO) {}
+  private queueWatch() {
+    if (!this.io.watch || this.watchQueued) return
+    this.watchQueued = true
+    queueMicrotask(() => {
+      this.watchQueued = false
+      const paths = [...this.entries.values()].map((e) => e.snapshot.path)
+      const key = paths.map(documentKey).sort().join('\n')
+      if (key === this.watchedKey) return
+      this.watchedKey = key
+      this.io.watch?.(paths)
+    })
+  }
   configure(settings: AppSettings['editor']) {
     this.settings = settings
     for (const entry of this.entries.values()) this.schedule(entry)
@@ -46,6 +77,7 @@ export class DocumentStore {
         writable: true
       }
       this.entries.set(key, entry)
+      this.queueWatch()
     }
     return entry.snapshot
   }
@@ -122,6 +154,7 @@ export class DocumentStore {
       !this.settings ||
       this.settings.autoSave !== 'afterDelay' ||
       !entry.writable ||
+      entry.snapshot.conflict ||
       entry.snapshot.revision === entry.snapshot.savedRevision
     )
       return
@@ -139,7 +172,13 @@ export class DocumentStore {
     }
     return false
   }
-  async save(path: string, manual = true): Promise<void> {
+  /**
+   * Writes the draft. The write carries the stamp of the version this draft was based on,
+   * so the host refuses it (STALE_FILE) if the file changed on disk meanwhile; the entry
+   * is then marked as conflicted instead of overwriting the external change. `force`
+   * skips that check and is only used after the user explicitly chose to keep their draft.
+   */
+  async save(path: string, manual = true, force = false): Promise<void> {
     const entry = this.entries.get(documentKey(path))
     if (!entry) return
     clearTimeout(entry.timer)
@@ -148,6 +187,10 @@ export class DocumentStore {
       return
     }
     if (!entry.writable) throw new Error('File đang ở chế độ chỉ xem.')
+    if (entry.snapshot.conflict && !force) {
+      if (!manual) return
+      throw new Error(`${STALE_FILE_ERROR}: ${CONFLICT_REASON}`)
+    }
     if (!manual && this.guarded(entry)) return
     // Resolve the snapshot at execution time so duplicate requests coalesce.
     const task = entry.writes
@@ -157,11 +200,23 @@ export class DocumentStore {
         if (revision === savedRevision) return
         this.update(entry, { saving: true })
         try {
-          await this.io.writeFile(entry.snapshot.path, content)
-          entry.stamp = await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
-          this.update(entry, { savedRevision: revision, saving: false, error: undefined, guard: undefined })
+          const expected = force ? undefined : entry.stamp
+          const result = expected
+            ? await this.io.writeFile(entry.snapshot.path, content, expected)
+            : await this.io.writeFile(entry.snapshot.path, content)
+          entry.stamp = isStamp(result)
+            ? result
+            : await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
+          this.update(entry, {
+            savedRevision: revision,
+            saving: false,
+            error: undefined,
+            guard: undefined,
+            conflict: undefined
+          })
         } catch (error: any) {
-          this.update(entry, { saving: false, error: error.message || String(error) })
+          if (isStaleFileError(error)) this.update(entry, { saving: false, conflict: { detectedAt: Date.now() } })
+          else this.update(entry, { saving: false, error: error.message || String(error) })
           throw error
         }
       })
@@ -171,8 +226,75 @@ export class DocumentStore {
   blur(path: string) {
     if (this.settings?.autoSave === 'onBlur') void this.save(path, false).catch(() => {})
   }
+  /** Compares an open document with the disk: reloads it when clean, flags a conflict when dirty. */
+  async checkDisk(path: string): Promise<void> {
+    const entry = this.entries.get(documentKey(path))
+    if (!entry || entry.read || entry.snapshot.loading || entry.snapshot.saving || !this.io.statFile) return
+    if (!isDirty(entry)) {
+      await this.load(entry.snapshot.path)
+      return
+    }
+    if (entry.snapshot.conflict || !entry.stamp) return
+    const base = entry.stamp
+    const stamp = await this.io.statFile(entry.snapshot.path).catch(() => undefined)
+    // Re-check after the await: a save may have started or finished in the meantime, in
+    // which case `stamp` may predate our own write and must not be read as a conflict.
+    if (!stamp || entry.stamp !== base || entry.snapshot.saving || entry.snapshot.conflict || !isDirty(entry))
+      return
+    if (!sameStamp(stamp, entry.stamp)) this.update(entry, { conflict: { detectedAt: Date.now() } })
+  }
+  async handleExternalChange(paths: string[]): Promise<void> {
+    const keys = new Set(paths.map(documentKey))
+    await Promise.all(
+      [...this.entries.entries()].filter(([key]) => keys.has(key)).map(([, e]) => this.checkDisk(e.snapshot.path))
+    )
+  }
+  /** Checks every document someone is currently displaying (fallback for missed watcher events). */
+  async checkOpen(): Promise<void> {
+    await Promise.all(
+      [...this.entries.entries()]
+        .filter(([key]) => this.listeners.get(key)?.size)
+        .map(([, e]) => this.checkDisk(e.snapshot.path))
+    )
+  }
+  private async adoptDisk(entry: Entry): Promise<void> {
+    const stamp = await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
+    const content = await this.io.readFile(entry.snapshot.path)
+    entry.stamp = stamp
+    this.update(entry, {
+      content,
+      savedRevision: entry.snapshot.revision,
+      loading: false,
+      readError: false,
+      error: undefined,
+      guard: undefined,
+      conflict: undefined
+    })
+  }
+  /** Resolves a conflict by the user's explicit choice: keep the draft (overwrite) or take the disk version. */
+  async resolveConflict(path: string, choice: 'mine' | 'disk'): Promise<void> {
+    const entry = this.entries.get(documentKey(path))
+    if (!entry) return
+    clearTimeout(entry.timer)
+    if (choice === 'mine') {
+      await this.save(entry.snapshot.path, true, true)
+      return
+    }
+    await entry.writes.catch(() => {})
+    await this.adoptDisk(entry)
+  }
   async flushProject(root?: string) {
-    for (const e of this.entries.values()) if (inside(e.snapshot.path, root)) await this.save(e.snapshot.path)
+    let conflicted = 0
+    for (const e of this.entries.values()) {
+      if (!inside(e.snapshot.path, root)) continue
+      // Never write over an external change implicitly; the user has to resolve it first.
+      if (e.snapshot.conflict && isDirty(e)) {
+        conflicted++
+        continue
+      }
+      await this.save(e.snapshot.path)
+    }
+    if (conflicted) throw new Error(`${STALE_FILE_ERROR}: ${conflicted} tệp đang xung đột. ${CONFLICT_REASON}`)
   }
   flushAll() {
     return this.flushProject()
@@ -195,25 +317,39 @@ export class DocumentStore {
       if (!dirty.length) return true
       if (this.settings?.autoSave !== 'off') {
         for (const e of dirty)
-          if (!e.snapshot.error && !this.guarded(e)) await this.save(e.snapshot.path, false).catch(() => {})
+          if (!e.snapshot.error && !e.snapshot.conflict && !this.guarded(e))
+            await this.save(e.snapshot.path, false).catch(() => {})
       }
       dirty = selected.filter((e) => e.snapshot.revision !== e.snapshot.savedRevision)
       if (!dirty.length) return true
+      // Freeze which files the user is told are conflicted: one that becomes conflicted
+      // while the dialog is open was not presented as such, so it must not be forced.
+      const shownConflicted = new Set(dirty.filter((e) => e.snapshot.conflict))
       const choice = await choose(
         dirty.map((e) => e.snapshot.path),
-        dirty.map((e) => e.snapshot.error || e.snapshot.guard?.reason || 'Tự động lưu đang tắt.').join('\n')
+        dirty
+          .map(
+            (e) =>
+              (e.snapshot.conflict &&
+                `${CONFLICT_REASON} "Lưu" sẽ ghi đè thay đổi bên ngoài; "Bỏ thay đổi" sẽ giữ bản trên đĩa.`) ||
+              e.snapshot.error ||
+              e.snapshot.guard?.reason ||
+              'Tự động lưu đang tắt.'
+          )
+          .join('\n')
       )
       if (choice === 'cancel') return false
       if (choice === 'discard') {
         for (const e of dirty) {
           await e.writes.catch(() => {})
-          const content = await this.io.readFile(e.snapshot.path)
-          this.update(e, { content, savedRevision: e.snapshot.revision, error: undefined, guard: undefined })
+          await this.adoptDisk(e)
         }
         return true
       }
       try {
-        for (const e of dirty) await this.save(e.snapshot.path)
+        // 'save' is the user's explicit decision, so conflicted drafts overwrite the disk;
+        // every other file still goes through the stamp check.
+        for (const e of dirty) await this.save(e.snapshot.path, true, shownConflicted.has(e))
         return true
       } catch {
         return false
@@ -230,6 +366,7 @@ export class DocumentStore {
         clearTimeout(e.timer)
         this.entries.delete(key)
         this.listeners.delete(key)
+        this.queueWatch()
       }
   }
   releaseFile(path: string) {
@@ -238,11 +375,13 @@ export class DocumentStore {
     if (e && e.snapshot.revision === e.snapshot.savedRevision && !this.listeners.get(key)?.size) {
       clearTimeout(e.timer)
       this.entries.delete(key)
+      this.queueWatch()
     }
   }
   reset() {
     for (const e of this.entries.values()) clearTimeout(e.timer)
     this.entries.clear()
     this.listeners.clear()
+    this.queueWatch()
   }
 }

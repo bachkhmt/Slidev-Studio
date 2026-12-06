@@ -1,4 +1,8 @@
 export type CloseChoice = 'save' | 'discard' | 'cancel'
+/** Message prefix of a write rejected because the file changed on disk. Errors lose their class over IPC. */
+export const STALE_FILE_ERROR = 'STALE_FILE'
+export const isStaleFileError = (error: unknown) =>
+  String((error as Error | undefined)?.message ?? error).includes(STALE_FILE_ERROR)
 export interface PrepareCloseRequest {
   requestId: string
   action: 'window' | 'quit'
@@ -22,4 +26,6 @@ export interface DocumentSnapshot {
   error?: string
   readError?: boolean
   guard?: { line: number; reason: string }
+  /** Set when the file changed on disk while this snapshot had unsaved edits. */
+  conflict?: { detectedAt: number }
 }
