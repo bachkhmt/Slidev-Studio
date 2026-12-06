@@ -16,7 +16,8 @@ import {
   Download,
   Upload,
   Cpu,
-  Terminal
+  Terminal,
+  Bot
 } from 'lucide-react'
 import api from '../ipc-client'
 import { useSettings } from '../settings/SettingsContext'
@@ -32,6 +33,7 @@ const groups: Array<{ id: Group; title: string; detail: string; icon: React.Reac
   { id: 'export', title: 'Xuất file', detail: 'định dạng, thư mục, tùy chọn', icon: <FileOutput /> },
   { id: 'projects', title: 'Dự án & Template', detail: 'workspace, tác giả, slidev cli, tab', icon: <FolderKanban /> },
   { id: 'system', title: 'Hệ thống', detail: 'node, chẩn đoán, cài đặt json', icon: <Wrench /> },
+  { id: 'mcp', title: 'Agent (MCP)', detail: 'kết nối codex, claude, antigravity', icon: <Bot /> },
   { id: 'shortcuts', title: 'Phím tắt', detail: 'bảng phím tắt hiện có', icon: <Keyboard /> }
 ]
 const searchTerms: Record<Group, string> = {
@@ -44,6 +46,7 @@ const searchTerms: Record<Group, string> = {
   export: 'định dạng pdf png pptx markdown thư mục xuất dark click nền mở folder',
   projects: 'workspace thư mục tác giả author cli git tab template xác nhận đóng',
   system: 'node git playwright log chẩn đoán config json export import reset phiên bản',
+  mcp: 'mcp agent codex claude antigravity ai kết nối port ghi token',
   shortcuts: 'phím tắt keyboard cmd ctrl lưu slide trước sau source'
 }
 
@@ -861,6 +864,26 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     </div>
   )
 
+  const mcp = (
+    <>
+      {row(
+        'Bật MCP server',
+        'Cho agent trên máy này (Codex, Claude Code, Antigravity) đọc deck qua 127.0.0.1. Có hiệu lực sau khi khởi động lại.',
+        toggle(settings.mcp.enabled, (value) => update({ mcp: { enabled: value } }))
+      )}
+      {row(
+        'Cho phép agent ghi',
+        'Sửa slide và chạy preview. Agent không bao giờ ghi đè bản nháp chưa lưu của bạn.',
+        toggle(settings.mcp.allowWrite, (value) => update({ mcp: { allowWrite: value } }))
+      )}
+      {row(
+        'Port',
+        'Chỉ nghe trên 127.0.0.1. Nếu port bận, app chọn port khác và shim tự tìm ra.',
+        number(settings.mcp.port, (value) => update({ mcp: { port: value } }), 1024, 65535)
+      )}
+    </>
+  )
+
   const contentByGroup: Record<Group, React.ReactNode> = {
     appearance: appearance,
     editor,
@@ -869,6 +892,7 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     export: exportSettings,
     projects,
     system,
+    mcp,
     shortcuts
   }
   const subtitles: Record<Group, string> = {
@@ -879,6 +903,7 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     export: 'Đặt lựa chọn được chọn sẵn trong hộp thoại xuất.',
     projects: 'Giá trị mặc định cho dự án mới và các tab.',
     system: 'Cấu hình môi trường và quản lý file cài đặt.',
+    mcp: 'Kết nối agent lập trình với các deck qua Model Context Protocol.',
     shortcuts: 'Phím tắt đang hỗ trợ trong ứng dụng.'
   }
 

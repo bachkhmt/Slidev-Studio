@@ -141,5 +141,8 @@ export function sanitizeSettings(value: AppSettings, defaults: AppSettings): App
   settings.projects.confirmBeforeCloseTab = safeBoolean(settings.projects.confirmBeforeCloseTab, true)
   settings.system.nodePathOverride = safeString(settings.system.nodePathOverride, '')
   settings.system.logLevel = pick(settings.system.logLevel, ['error', 'info', 'debug'] as const, 'info')
+  settings.mcp.enabled = safeBoolean(settings.mcp.enabled, false)
+  settings.mcp.allowWrite = safeBoolean(settings.mcp.allowWrite, false)
+  settings.mcp.port = Math.trunc(safeNumber(settings.mcp.port, DEFAULT_SETTINGS.mcp.port, 1024, 65535))
   return settings
 }
