@@ -16,17 +16,45 @@ import { atomicWriteFile } from '../utils/atomicWrite'
 
 export class CollaborationService {
   private busy = new Set<string>()
+  private writeRoles = new Map<string, { fingerprint: string; section: CollabSection; expires: number }>()
+  private manifestCache = new Map<string, { stamp: string; value: CollabManifest }>()
+  private branches = new Map<string, { fingerprint: string; expires: number; value: string }>()
+  private prs = new Map<string, { expires: number; pr: CollabStatus['pr']; warning?: string }>()
   private lastManifest = new Map<string, CollabManifest>()
   constructor(private github: GitHubService) {}
 
-  async exclusive<T>(root: string, action: () => Promise<T>): Promise<T> {
+  async exclusive<T>(root: string, action: () => Promise<T>, writing = false): Promise<T> {
     if (this.busy.has(root)) throw new Error('Đang xử lý một thao tác cộng tác. Hãy chờ hoàn tất.')
+    if (!writing) this.invalidate(root)
     this.busy.add(root)
     try {
       return await action()
     } finally {
       this.busy.delete(root)
+      if (!writing) this.invalidate(root)
     }
+  }
+  private invalidate(root: string): void {
+    this.writeRoles.delete(root)
+    this.branches.delete(root)
+    this.manifestCache.delete(root)
+    for (const key of this.prs.keys()) if (key.startsWith(`${root}:`)) this.prs.delete(key)
+  }
+  private async headFingerprint(root: string): Promise<string> {
+    const dotgit = path.join(root, '.git')
+    const stat = await fs.stat(dotgit)
+    const gitdir = stat.isDirectory()
+      ? dotgit
+      : path.resolve(root, (await fs.readFile(dotgit, 'utf8')).trim().replace(/^gitdir:\s*/, ''))
+    return fs.readFile(path.join(gitdir, 'HEAD'), 'utf8')
+  }
+  async getBranch(root: string): Promise<string> {
+    const fingerprint = await this.headFingerprint(root)
+    const cached = this.branches.get(root)
+    if (cached && cached.fingerprint === fingerprint && cached.expires > Date.now()) return cached.value
+    const value = await (await this.git(root)).branch()
+    this.branches.set(root, { fingerprint, value, expires: Date.now() + 2000 })
+    return value
   }
   async git(root: string): Promise<CollabGit> {
     return new CollabGit(root, await this.github.getCredentials())
@@ -34,7 +62,11 @@ export class CollaborationService {
   async manifest(root: string): Promise<CollabManifest> {
     let manifest: CollabManifest | null
     try {
-      manifest = await readCollabManifest(root)
+      const stat = await fs.stat(projectFile(root, 'slidev-collab.json'))
+      const stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`
+      const cached = this.manifestCache.get(root)
+      manifest = cached?.stamp === stamp ? cached.value : await readCollabManifest(root)
+      if (manifest) this.manifestCache.set(root, { stamp, value: manifest })
     } catch (error) {
       const git = await this.git(root)
       if (!(await git.merging())) throw error
@@ -48,7 +80,7 @@ export class CollaborationService {
   }
   private async role(root: string, manifest: CollabManifest): Promise<CollabSection> {
     const account = await this.github.account()
-    const branch = await (await this.git(root)).branch()
+    const branch = await this.getBranch(root)
     const section = manifest.sections.find(
       (s) => branchFor(manifest, s) === branch && s.owner.toLowerCase() === account?.login.toLowerCase()
     )
@@ -60,14 +92,18 @@ export class CollaborationService {
     if (!(await fs.pathExists(projectFile(root, 'slidev-collab.json')))) return
     const manifest = await this.manifest(root)
     if (this.busy.has(root) && !withinOperation) throw new Error('Đang đồng bộ/gửi bài. Hãy chờ rồi lưu lại.')
-    const section = await this.role(root, manifest)
+    const account = await this.github.account()
+    const fingerprint = `${await this.headFingerprint(root)}:${(await fs.stat(projectFile(root, 'slidev-collab.json'))).mtimeMs}:${account?.login || ''}`
+    const cached = this.writeRoles.get(root)
+    const section =
+      cached && cached.fingerprint === fingerprint && cached.expires > Date.now()
+        ? cached.section
+        : await this.role(root, manifest)
+    this.writeRoles.set(root, { fingerprint, section, expires: Date.now() + 1000 })
     const relative = path.relative(root, target).split(path.sep).join('/')
     if (!isSectionFile(section, relative))
       throw new Error('Chỉ được sửa section của bạn và thư mục asset tương ứng. File chung do điều phối quản lý.')
     projectFile(root, relative)
-    const git = await this.git(root)
-    if ((await git.branch()) !== branchFor(manifest, section))
-      throw new Error('Nhánh hiện tại không đúng vai trò. Hãy chọn lại phần phụ trách.')
     if (relative === section.file && content !== undefined) validateSectionMarkdown(content)
   }
   async writeFile(root: string, target: string, content: string): Promise<void> {
@@ -75,61 +111,76 @@ export class CollaborationService {
       await atomicWriteFile(target, content)
       return
     }
-    await this.exclusive(root, async () => {
-      await this.assertWritable(root, target, content, true)
-      await atomicWriteFile(target, content)
-    })
+    await this.exclusive(
+      root,
+      async () => {
+        await this.assertWritable(root, target, content, true)
+        await atomicWriteFile(target, content)
+      },
+      true
+    )
   }
   async inspect(root: string, includePr = true): Promise<CollabStatus | null> {
     if (!(await fs.pathExists(projectFile(root, 'slidev-collab.json')))) return null
     const manifest = await this.manifest(root)
     const git = await this.git(root)
     await git.verifyRoot()
-    const branch = await git.branch()
-    const account = await this.github.account()
+    const [branch, account, changedFiles, base, conflicts, merging] = await Promise.all([
+      this.getBranch(root),
+      this.github.account(),
+      git.changedFiles(),
+      git.mainRef(manifest),
+      git.conflicts(),
+      git.merging()
+    ])
     const section = manifest.sections.find(
       (s) => branchFor(manifest, s) === branch && s.owner.toLowerCase() === account?.login.toLowerCase()
     )
-    const changedFiles = await git.changedFiles()
-    const base = await git.mainRef(manifest)
-    const localChanges = await git.changedSinceMain(manifest)
-    const forbiddenFiles = [...new Set([...changedFiles, ...localChanges])].filter(
-      (f) => !section || !isSectionFile(section, f)
-    )
-    const behindMain = Number((await git.run(['rev-list', '--count', `HEAD..${base}`])).trim())
     const remoteBranch = `refs/remotes/origin/${branch}`
+    const [localDiff, behind, remoteExists, mainDiff] = await Promise.all([
+      git.run(['diff', '--no-renames', '--name-only', '-z', `${base}...HEAD`]),
+      git.run(['rev-list', '--count', `HEAD..${base}`]),
+      git.hasRef(remoteBranch),
+      git.run(['diff', '--name-only', '-z', `HEAD...${base}`])
+    ])
+    const localChanges = localDiff.split('\0').filter(Boolean)
     const ahead = Number(
-      (
-        await git.run([
-          'rev-list',
-          '--count',
-          (await git.hasRef(remoteBranch)) ? `${remoteBranch}..HEAD` : `${base}..HEAD`
-        ])
-      ).trim()
+      (await git.run(['rev-list', '--count', remoteExists ? `${remoteBranch}..HEAD` : `${base}..HEAD`])).trim()
     )
-    const mainChanges = (await git.run(['diff', '--name-only', '-z', `HEAD...${base}`])).split('\0')
     const status: CollabStatus = {
       manifest,
       sectionId: section?.id || null,
       branch,
       changedFiles,
-      forbiddenFiles,
-      conflicts: await git.conflicts(),
-      merging: await git.merging(),
+      forbiddenFiles: [...new Set([...changedFiles, ...localChanges])].filter(
+        (f) => !section || !isSectionFile(section, f)
+      ),
+      conflicts,
+      merging,
       ahead,
-      behindMain,
-      mergedSections: manifest.sections.filter((s) => mainChanges.includes(s.file)).map((s) => s.id)
+      behindMain: Number(behind.trim()),
+      mergedSections: manifest.sections.filter((s) => mainDiff.split('\0').includes(s.file)).map((s) => s.id)
     }
-    if (includePr && section && (await this.github.account())) {
-      try {
-        status.pr = await this.github.findPr(
-          (await git.run(['remote', 'get-url', 'origin'])).trim(),
-          branch,
-          manifest.mainBranch
-        )
-      } catch (error) {
-        status.warning = (error as Error).message
+    if (includePr && section && account) {
+      const key = `${root}:${branch}:${account.login}`
+      let cached = this.prs.get(key)
+      if (!cached || cached.expires <= Date.now()) {
+        try {
+          cached = {
+            expires: Date.now() + 60000,
+            pr: await this.github.findPr(
+              (await git.run(['remote', 'get-url', 'origin'])).trim(),
+              branch,
+              manifest.mainBranch
+            )
+          }
+        } catch (error) {
+          cached = { expires: Date.now() + 60000, pr: undefined, warning: (error as Error).message }
+        }
+        this.prs.set(key, cached)
       }
+      status.pr = cached.pr
+      status.warning = cached.warning
     }
     return status
   }

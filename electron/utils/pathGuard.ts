@@ -27,3 +27,17 @@ export function assertRegisteredProjectRoot(target: string): string {
   }
   return resolvedTarget
 }
+
+export async function assertInsideAllowedRootAsync(
+  target: string,
+  access: 'read' | 'write' | 'project' = 'read'
+): Promise<string> {
+  if (typeof target !== 'string' || !target.trim()) throw new Error('Đường dẫn không hợp lệ')
+  const { canonicalPathAsync } = await import('./path')
+  const roots = projectStore.getProjects().map((project) => project.path)
+  if (access === 'read') roots.push(projectStore.getConfigDir())
+  const [resolvedTarget, ...resolvedRoots] = await Promise.all([target, ...roots].map(canonicalPathAsync))
+  if (!resolvedRoots.some((root) => isWithin(root, resolvedTarget)))
+    throw new Error('Đường dẫn nằm ngoài các dự án đã đăng ký')
+  return resolvedTarget
+}

@@ -53,7 +53,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   }
 
   useEffect(() => {
-    loadProjects()
+    void loadProjects()
   }, [])
 
   const handleOpenFolder = async () => {
@@ -70,9 +70,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   }
 
-  const handleRemoveProject = async (id: string) => {
+  const handleRemoveProject = async (id: string, trash = false) => {
     try {
-      const removed = await api.projects.remove(id)
+      const removed = trash ? await api.projects.remove(id, true) : await api.projects.unregister(id)
       if (removed) {
         localStorage.removeItem(`react-resizable-panels:workspace-v-${id}`)
         localStorage.removeItem(`react-resizable-panels:workspace-h-${id}`)
@@ -86,7 +86,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   }
 
   const handleUpdateProject = (project: ProjectItem) => {
-    setProjects((previous) => previous.map((item) => item.id === project.id ? project : item))
+    setProjects((previous) => previous.map((item) => (item.id === project.id ? project : item)))
   }
 
   const handleCloneProject = async (source: ProjectItem) => {
@@ -148,7 +148,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   return (
     <div className="flex flex-col h-full bg-slate-950 text-slate-100 overflow-y-auto">
-      <div className="border-b border-slate-800 px-8 py-3"><GitHubLogin /></div>
+      <div className="border-b border-slate-800 px-8 py-3">
+        <GitHubLogin />
+      </div>
       {/* Top Navbar */}
       <header className="app-chrome border-b border-slate-800 bg-slate-900/60 sticky top-0 z-20 backdrop-blur-md px-8 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -358,7 +360,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   type="text"
                   value={gitTargetDir}
                   onChange={(e) => setGitTargetDir(e.target.value)}
-                placeholder="~/SlidevProjects"
+                  placeholder="~/SlidevProjects"
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-blue-500"
                 />
               </div>
@@ -396,7 +398,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
         </div>
       )}
-
     </div>
   )
 }

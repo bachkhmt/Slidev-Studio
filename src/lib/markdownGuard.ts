@@ -2,23 +2,39 @@ import { parseDocument } from 'yaml'
 
 export type MarkdownGuardResult = { ok: true } | { ok: false; line: number; reason: string }
 
+// Frontmatter YAML validation results keyed by the block text. Between two saves
+// most blocks are unchanged, so re-parsing them is wasted work. The value is the
+// 0-based error line inside the block, or -1 when the block is valid.
+const YAML_CACHE_LIMIT = 1024
+const yamlCache = new Map<string, number>()
+
+function yamlErrorLine(source: string): number {
+  const cached = yamlCache.get(source)
+  if (cached !== undefined) {
+    yamlCache.delete(source)
+    yamlCache.set(source, cached)
+    return cached
+  }
+  const parsed = parseDocument(source)
+  let result = -1
+  if (parsed.errors.length) {
+    const error = parsed.errors[0] as Error & { linePos?: Array<{ line: number }> }
+    result = Math.max(0, (error.linePos?.[0]?.line || 1) - 1)
+  }
+  yamlCache.set(source, result)
+  if (yamlCache.size > YAML_CACHE_LIMIT) yamlCache.delete(yamlCache.keys().next().value!)
+  return result
+}
+
 export function checkSlideMarkdown(text: string): MarkdownGuardResult {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   let fence: { marker: string; length: number; line: number } | null = null
   const separators: number[] = []
   const codeMask: boolean[] = []
+  // One pass builds the code mask and the separator list; separators are only
+  // used after the unclosed-fence check below, so collecting them early is safe.
   for (let i = 0; i < lines.length; i++) {
     codeMask[i] = Boolean(fence)
-    const match = lines[i].match(/^\s{0,3}(`{3,}|~{3,})/)
-    if (!match) continue
-    const marker = match[1][0]
-    if (!fence) fence = { marker, length: match[1].length, line: i + 1 }
-    else if (marker === fence.marker && match[1].length >= fence.length) fence = null
-  }
-  if (fence) return { ok: false, line: fence.line, reason: 'Code fence chưa được đóng' }
-
-  fence = null
-  for (let i = 0; i < lines.length; i++) {
     const match = lines[i].match(/^\s{0,3}(`{3,}|~{3,})/)
     if (match) {
       const marker = match[1][0]
@@ -28,17 +44,15 @@ export function checkSlideMarkdown(text: string): MarkdownGuardResult {
     }
     if (!fence && /^\s*---\s*$/.test(lines[i])) separators.push(i)
   }
+  if (fence) return { ok: false, line: fence.line, reason: 'Code fence chưa được đóng' }
 
   for (let i = 0; i + 1 < separators.length; i++) {
     const start = separators[i]
     const end = separators[i + 1]
     const block = lines.slice(start + 1, end)
     if (!block.some((line) => /^\s*[\w-]+\s*:/.test(line)) || !block.some((line) => line.trim())) continue
-    const parsed = parseDocument(block.join('\n'))
-    if (parsed.errors.length) {
-      const error = parsed.errors[0] as Error & { linePos?: Array<{ line: number }> }
-      return { ok: false, line: start + 2 + Math.max(0, (error.linePos?.[0]?.line || 1) - 1), reason: 'YAML trong frontmatter chưa hợp lệ' }
-    }
+    const errorLine = yamlErrorLine(block.join('\n'))
+    if (errorLine >= 0) return { ok: false, line: start + 2 + errorLine, reason: 'YAML trong frontmatter chưa hợp lệ' }
   }
 
   const lastSeparator = separators.at(-1)
@@ -58,7 +72,8 @@ export function checkSlideMarkdown(text: string): MarkdownGuardResult {
 
   const componentStack: Array<{ name: string; line: number }> = []
   for (let index = 0; index < lines.length; index++) {
-    if (codeMask[index]) continue
+    // Removing inline code only deletes characters, so a line without '<' can never match a tag.
+    if (codeMask[index] || !lines[index].includes('<')) continue
     const withoutInlineCode = lines[index].replace(/(`+)[^`]*?\1/g, '')
     const tagPattern = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g
     for (const match of withoutInlineCode.matchAll(tagPattern)) {

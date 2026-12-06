@@ -22,6 +22,8 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
   const [message, setMessage] = useState('')
   const callbacks = useRef(props)
   callbacks.current = props
+  const failures = useRef(0)
+  const refreshing = useRef(false)
   const opRef = useRef(false)
   const mountedRef = useRef(true)
   const update = useCallback((s: CollabStatus | null) => {
@@ -30,21 +32,46 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
     callbacks.current.onStatus(s)
   }, [])
   const refresh = useCallback(async () => {
-    if (opRef.current) return
+    if (opRef.current || refreshing.current) return
+    refreshing.current = true
     try {
       const next = await api.collab.inspect(props.projectId)
-      if (!opRef.current) update(next)
+      failures.current = 0
+      if (!opRef.current) {
+        setError('')
+        update(next)
+      }
     } catch (e) {
+      failures.current++
       if (mountedRef.current) setError((e as Error).message)
+    } finally {
+      refreshing.current = false
     }
   }, [props.projectId, update])
   useEffect(() => {
     mountedRef.current = true
     void refresh()
-    const timer = setInterval(refresh, 30000)
+    let timer: ReturnType<typeof setTimeout>
+    const poll = () => {
+      timer = setTimeout(
+        async () => {
+          if (document.visibilityState === 'visible' && document.hasFocus()) await refresh()
+          if (mountedRef.current) poll()
+        },
+        Math.min(300000, 30000 * 2 ** failures.current)
+      )
+    }
+    poll()
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
     return () => {
       mountedRef.current = false
       clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
     }
   }, [refresh])
   const action = async (run: () => Promise<void>, reload = false) => {

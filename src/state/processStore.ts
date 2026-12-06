@@ -10,12 +10,16 @@ export interface ProcessSnapshot {
 
 const EMPTY_SNAPSHOT: ProcessSnapshot = { status: null, logs: [] }
 
-class ProcessStore {
+export class ProcessStore {
+  private statusSnapshots = new Map<string, Pick<ProcessSnapshot, 'status' | 'compileError'>>()
+  private statusListeners = new Map<string, Set<() => void>>()
+  private logListeners = new Map<string, Set<() => void>>()
   private snapshots = new Map<string, ProcessSnapshot>()
   private listeners = new Map<string, Set<() => void>>()
   private lastSeq = new Map<string, number>()
 
-  public getSnapshot = (projectId?: string): ProcessSnapshot => projectId ? this.snapshots.get(projectId) || EMPTY_SNAPSHOT : EMPTY_SNAPSHOT
+  public getSnapshot = (projectId?: string): ProcessSnapshot =>
+    projectId ? this.snapshots.get(projectId) || EMPTY_SNAPSHOT : EMPTY_SNAPSHOT
 
   public subscribe = (projectId: string | undefined, listener: () => void): (() => void) => {
     if (!projectId) return () => {}
@@ -25,6 +29,19 @@ class ProcessStore {
     return () => {
       listeners.delete(listener)
       if (!listeners.size) this.listeners.delete(projectId)
+    }
+  }
+
+  public getStatusSnapshot = (id?: string) => (id ? this.statusSnapshots.get(id) || EMPTY_STATUS : EMPTY_STATUS)
+  public subscribeChannel = (id: string | undefined, listener: () => void, channel: 'status' | 'logs') => {
+    if (!id) return () => {}
+    const map = channel === 'status' ? this.statusListeners : this.logListeners
+    const listeners = map.get(id) || new Set<() => void>()
+    listeners.add(listener)
+    map.set(id, listeners)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) map.delete(id)
     }
   }
 
@@ -46,10 +63,31 @@ class ProcessStore {
     this.update(projectId, { ...previous, logs: merged })
   }
 
-  public setCompileError(projectId: string, error: { summary?: string; message?: string; raw?: string; file?: string; line?: number; column?: number; slideNo?: number }): void {
+  public setCompileError(
+    projectId: string,
+    error: {
+      summary?: string
+      message?: string
+      raw?: string
+      file?: string
+      line?: number
+      column?: number
+      slideNo?: number
+    }
+  ): void {
     const previous = this.getSnapshot(projectId)
     const summary = error.summary || error.message || 'Lỗi biên dịch Slidev'
-    this.update(projectId, { ...previous, compileError: { summary, raw: error.raw || summary, file: error.file, line: error.line, column: error.column, slideNo: error.slideNo } })
+    this.update(projectId, {
+      ...previous,
+      compileError: {
+        summary,
+        raw: error.raw || summary,
+        file: error.file,
+        line: error.line,
+        column: error.column,
+        slideNo: error.slideNo
+      }
+    })
   }
 
   public clearCompileError(projectId: string): void {
@@ -67,7 +105,13 @@ class ProcessStore {
   }
 
   private update(projectId: string, snapshot: ProcessSnapshot): void {
+    const previous = this.getSnapshot(projectId)
     this.snapshots.set(projectId, snapshot)
+    if (previous.status !== snapshot.status || previous.compileError !== snapshot.compileError) {
+      this.statusSnapshots.set(projectId, { status: snapshot.status, compileError: snapshot.compileError })
+      for (const listener of this.statusListeners.get(projectId) || []) listener()
+    }
+    if (previous.logs !== snapshot.logs) for (const listener of this.logListeners.get(projectId) || []) listener()
     for (const listener of this.listeners.get(projectId) || []) listener()
   }
 }
@@ -79,5 +123,28 @@ export function useProcessSnapshot(projectId?: string): ProcessSnapshot {
     (listener) => processStore.subscribe(projectId, listener),
     () => processStore.getSnapshot(projectId),
     () => EMPTY_SNAPSHOT
+  )
+}
+
+const EMPTY_STATUS: Pick<ProcessSnapshot, 'status' | 'compileError'> = { status: null }
+export function useProcessStatus(id?: string) {
+  return useSyncExternalStore(
+    (listener) => processStore.subscribeChannel(id, listener, 'status'),
+    () => processStore.getStatusSnapshot(id),
+    () => EMPTY_STATUS
+  )
+}
+export function useProcessLogs(id?: string) {
+  return useSyncExternalStore(
+    (listener) => processStore.subscribeChannel(id, listener, 'logs'),
+    () => processStore.getSnapshot(id).logs,
+    () => EMPTY_SNAPSHOT.logs
+  )
+}
+export function useLogCount(id?: string) {
+  return useSyncExternalStore(
+    (listener) => processStore.subscribeChannel(id, listener, 'logs'),
+    () => processStore.getSnapshot(id).logs.length,
+    () => 0
   )
 }

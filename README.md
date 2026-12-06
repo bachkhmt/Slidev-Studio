@@ -137,3 +137,27 @@ Slidev/
 ├── electron.vite.config.ts     # Cấu hình electron-vite
 └── package.json
 ```
+
+## Bản hoàn thiện theo kế hoạch 2/10
+
+Dùng Node.js **22.12+** để phát triển. Monaco và worker được đóng gói cục bộ;
+editor dùng được offline, còn lần đầu cài dependency/theme của deck cần mạng.
+Cấu hình được ghi nguyên tử, giữ bản sao `.bak` và bản hỏng `.corrupt-*` để khôi phục.
+Mật khẩu remote dùng kho mã hóa của hệ điều hành và bị loại khỏi file export Settings.
+
+Tab khôi phục chỉ chạy server khi được chọn. Cài đặt máy chủ có giới hạn server
+đồng thời (mặc định 3) và thời gian tự dừng tab nền (0 là tắt).
+Dashboard phân biệt **Bỏ khỏi danh sách**, **Thùng rác**, **Định vị lại**.
+Cây file tải theo thư mục, cập nhật theo watcher, hỗ trợ tạo/đổi tên/Thùng rác.
+Editor chặn file nhị phân và file lớn hơn 2 MiB; export và tạo dự án có nút hủy.
+
+Dữ liệu localStorage/IndexedDB của preview được tách theo từng dự án bằng partition
+riêng; dữ liệu từ partition chung cũ không được chuyển tự động. Source-jump và đồng bộ
+con trỏ hỗ trợ `src:` lồng nhau, hash chọn slide và tệp được dùng nhiều lần.
+
+### Nâng cấp Slidev
+
+Đổi version → cập nhật fixture `/overview` → chạy `npm test` → thử cả ba chế độ
+preview và HMR trên app. DOM nội bộ không tương thích sẽ hiện banner để chuyển về
+chế độ theo trang. Xem [debug Preview](docs/preview-debug.md),
+[báo cáo triển khai](docs/implementation-2-10.md) và [phát hành desktop](docs/release.md).

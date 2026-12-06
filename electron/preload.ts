@@ -8,10 +8,12 @@ const api = {
     sync: (id: string) => ipcRenderer.invoke('collab:sync', id),
     submit: (id: string) => ipcRenderer.invoke('collab:submit', id),
     previewEntry: (id: string, mode: string) => ipcRenderer.invoke('collab:previewEntry', id, mode),
-    resolveConflict: (id: string, file: string, choice: string) => ipcRenderer.invoke('collab:resolveConflict', id, file, choice),
+    resolveConflict: (id: string, file: string, choice: string) =>
+      ipcRenderer.invoke('collab:resolveConflict', id, file, choice),
     finishMerge: (id: string) => ipcRenderer.invoke('collab:finishMerge', id),
     abortMerge: (id: string) => ipcRenderer.invoke('collab:abortMerge', id),
-    exportMain: (id: string, format: string, options: any) => ipcRenderer.invoke('collab:exportMain', id, format, options),
+    exportMain: (id: string, format: string, options: any) =>
+      ipcRenderer.invoke('collab:exportMain', id, format, options),
     account: () => ipcRenderer.invoke('collab:account'),
     beginLogin: (clientId: string) => ipcRenderer.invoke('collab:beginLogin', clientId),
     pollLogin: () => ipcRenderer.invoke('collab:pollLogin'),
@@ -19,9 +21,11 @@ const api = {
     openPr: (url: string) => ipcRenderer.invoke('collab:openPr', url)
   },
   projects: {
+    unregister: (id: string) => ipcRenderer.invoke('projects:unregister', id),
+    relocate: (id: string) => ipcRenderer.invoke('projects:relocate', id),
     list: () => ipcRenderer.invoke('projects:list'),
-    addFolder: (folderPath?: string) => ipcRenderer.invoke('projects:addFolder', folderPath),
-    remove: (id: string) => ipcRenderer.invoke('projects:remove', id),
+    addFolder: () => ipcRenderer.invoke('projects:addFolder'),
+    remove: (id: string, trash = true) => ipcRenderer.invoke('projects:remove', id, trash),
     cloneFromGit: (url: string, targetDir: string) => ipcRenderer.invoke('projects:cloneFromGit', url, targetDir),
     cloneProject: (id: string, targetDir: string) => ipcRenderer.invoke('projects:cloneProject', id, targetDir),
     updateProject: (id: string, partial: any) => ipcRenderer.invoke('projects:updateProject', id, partial),
@@ -30,6 +34,12 @@ const api = {
     selectDirectory: (title?: string) => ipcRenderer.invoke('projects:selectDirectory', title)
   },
   process: {
+    setActiveProject: (id: string) => ipcRenderer.invoke('process:setActiveProject', id),
+    onTrustCancelled: (callback: (request: { requestId: string }) => void) => {
+      const listener = (_event: unknown, request: { requestId: string }) => callback(request)
+      ipcRenderer.on('process:trust-cancelled', listener)
+      return () => ipcRenderer.removeListener('process:trust-cancelled', listener)
+    },
     start: (projectId: string, projectPath: string, entryFile: string) =>
       ipcRenderer.invoke('process:start', projectId, projectPath, entryFile),
     stop: (projectId: string) => ipcRenderer.invoke('process:stop', projectId),
@@ -79,12 +89,26 @@ const api = {
       ipcRenderer.invoke('process:confirmTrust', requestId, choice, ignoreScripts)
   },
   fs: {
+    listDir: (directory: string) => ipcRenderer.invoke('fs:listDir', directory),
+    watch: (directory: string) => ipcRenderer.invoke('fs:watch', directory),
+    unwatch: () => ipcRenderer.invoke('fs:unwatch'),
+    create: (file: string, directory: boolean) => ipcRenderer.invoke('fs:create', file, directory),
+    rename: (file: string, destination: string) => ipcRenderer.invoke('fs:rename', file, destination),
+    trash: (file: string) => ipcRenderer.invoke('fs:trash', file),
+    onChanged: (callback: (change: { root: string; path: string }) => void) => {
+      const listener = (_event: unknown, change: { root: string; path: string }) => callback(change)
+      ipcRenderer.on('fs:changed', listener)
+      return () => ipcRenderer.removeListener('fs:changed', listener)
+    },
+    readFileSafe: (filePath: string) => ipcRenderer.invoke('fs:readFileSafe', filePath),
+    openExternal: (filePath: string) => ipcRenderer.invoke('fs:openExternal', filePath),
     readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath),
     writeFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:writeFile', filePath, content),
     listTree: (rootPath: string) => ipcRenderer.invoke('fs:listTree', rootPath),
     showInFolder: (fullPath: string) => ipcRenderer.invoke('fs:showInFolder', fullPath)
   },
   scaffold: {
+    cancel: (targetDir: string, name: string) => ipcRenderer.invoke('scaffold:cancel', targetDir, name),
     listTemplates: () => ipcRenderer.invoke('scaffold:listTemplates'),
     create: (options: any) => ipcRenderer.invoke('scaffold:create', options),
     onLog: (callback: (text: string) => void) => {
@@ -96,6 +120,7 @@ const api = {
     }
   },
   export: {
+    cancel: (root: string) => ipcRenderer.invoke('export:cancel', root),
     run: (projectPath: string, entryFile: string, format: string, options?: any) =>
       ipcRenderer.invoke('export:run', projectPath, entryFile, format, options),
     runBatch: (projectPath: string, entryFiles: string[], format: string, options?: any) =>
@@ -145,6 +170,8 @@ const api = {
     }
   },
   preview: {
+    registerGuest: (input: { webContentsId: number; url: string }) =>
+      ipcRenderer.invoke('preview:registerGuest', input),
     getPreloadPath: () => ipcRenderer.invoke('preview:getPreloadPath')
   },
   system: {

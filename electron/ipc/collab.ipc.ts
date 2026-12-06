@@ -1,3 +1,4 @@
+import { taskRegistry } from '../services/taskRegistry'
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { projectStore } from '../services/projectStore'
 import { processManager } from '../services/processManager'
@@ -45,22 +46,26 @@ export function registerCollabIpc(): void {
     if (!['pdf', 'pptx', 'build'].includes(format)) throw new Error('Cộng tác hỗ trợ export PDF, PPTX và web tĩnh.')
     const root = rootFor(id)
     const win = BrowserWindow.fromWebContents(event.sender)
-    const { runSingleExport } = await import('./export.ipc')
-    return service.withMainSnapshot(root, (snapshot) =>
-      runSingleExport(
-        snapshot,
-        'slides.md',
-        format as 'pdf' | 'pptx' | 'build',
-        {
-          ...options,
-          outputDir: `${root}/export`,
-          outputName: format === 'build' ? 'main-web' : 'main'
-        },
-        (message) => {
-          if (win && !win.isDestroyed()) win.webContents.send('export:log', message)
-        },
-        true
+    const { runSingleExport, trustExport } = await import('./export.ipc')
+    return taskRegistry.run(`export:${root}`, event.sender, async (signal) => {
+      await trustExport(root, signal)
+      return service.withMainSnapshot(root, (snapshot) =>
+        runSingleExport(
+          snapshot,
+          'slides.md',
+          format as 'pdf' | 'pptx' | 'build',
+          {
+            ...options,
+            outputDir: `${root}/export`,
+            outputName: format === 'build' ? 'main-web' : 'main'
+          },
+          (message) => {
+            if (win && !win.isDestroyed()) win.webContents.send('export:log', message)
+          },
+          true,
+          signal
+        )
       )
-    )
+    })
   })
 }

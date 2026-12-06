@@ -1,3 +1,5 @@
+import { taskRegistry, runTaskProcess } from '../services/taskRegistry'
+import { processManager } from '../services/processManager'
 import { ipcMain, BrowserWindow } from 'electron'
 import { execa } from 'execa'
 import path from 'path'
@@ -29,7 +31,10 @@ interface BatchExportResult {
 
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun'
 
-function getSlidevRunner(projectPath: string, _packageManager: PackageManager): { command: string; prefixArgs: string[] } {
+function getSlidevRunner(
+  projectPath: string,
+  _packageManager: PackageManager
+): { command: string; prefixArgs: string[] } {
   const runner = resolveSlidevRunner(projectPath)
   if (runner) return runner
   throw new Error('Không tìm thấy Slidev CLI cục bộ. Hãy cài dependencies trong dự án trước khi xuất.')
@@ -37,10 +42,14 @@ function getSlidevRunner(projectPath: string, _packageManager: PackageManager): 
 
 function getInstallCommand(packageManager: PackageManager): { command: string; args: string[] } {
   switch (packageManager) {
-    case 'pnpm': return { command: 'pnpm', args: ['add', '-D', 'playwright-chromium'] }
-    case 'yarn': return { command: 'yarn', args: ['add', '-D', 'playwright-chromium'] }
-    case 'bun': return { command: 'bun', args: ['add', '-d', 'playwright-chromium'] }
-    default: return { command: 'npm', args: ['install', '-D', 'playwright-chromium'] }
+    case 'pnpm':
+      return { command: 'pnpm', args: ['add', '-D', 'playwright-chromium'] }
+    case 'yarn':
+      return { command: 'yarn', args: ['add', '-D', 'playwright-chromium'] }
+    case 'bun':
+      return { command: 'bun', args: ['add', '-d', 'playwright-chromium'] }
+    default:
+      return { command: 'npm', args: ['install', '-D', 'playwright-chromium'] }
   }
 }
 
@@ -54,17 +63,23 @@ function safeOutputName(value: string | undefined, entryFile: string): string {
 
 function outputPathFor(format: ExportFormat, outputBase: string): string {
   switch (format) {
-    case 'pdf': return `${outputBase}.pdf`
+    case 'pdf':
+      return `${outputBase}.pdf`
     case 'pptx':
-    case 'pptx-editable': return `${outputBase}.pptx`
-    case 'md': return `${outputBase}.md`
-    case 'png': return outputBase
-    case 'build': return path.dirname(outputBase)
+    case 'pptx-editable':
+      return `${outputBase}.pptx`
+    case 'md':
+      return `${outputBase}.md`
+    case 'png':
+      return outputBase
+    case 'build':
+      return path.dirname(outputBase)
   }
 }
 
 function resolveProjectOutputDir(projectPath: string, outputDir?: string, fallback = 'export'): string {
-  if (!outputDir || outputDir === 'project/export') return path.join(projectPath, 'export')
+  if (!outputDir) return path.join(projectPath, fallback)
+  if (outputDir === 'project/export') return path.join(projectPath, 'export')
   if (path.isAbsolute(outputDir)) return path.resolve(outputDir)
   const relative = outputDir.startsWith('project/') ? outputDir.slice('project/'.length) : outputDir
   const resolved = path.resolve(projectPath, relative || fallback)
@@ -81,8 +96,11 @@ export async function runSingleExport(
   format: ExportFormat,
   options: ExportOptions,
   emitLog: (message: string) => void,
-  internalSnapshot = false
+  internalSnapshot = false,
+  signal?: AbortSignal
 ): Promise<{ success: boolean; outputPath: string }> {
+  if (!['pdf', 'png', 'pptx', 'pptx-editable', 'md', 'build'].includes(format))
+    throw new Error('Định dạng xuất không hợp lệ')
   if (typeof entryFile !== 'string' || !/^[^\\/]+\.md$/i.test(entryFile) || entryFile.includes('..')) {
     throw new Error('File trình chiếu không hợp lệ')
   }
@@ -99,17 +117,8 @@ export async function runSingleExport(
 
   if (format === 'build') {
     const outDir = resolveProjectOutputDir(projectPath, options.outputDir, 'dist')
-    expectedOut = options.outputName
-      ? path.join(outDir, safeOutputName(options.outputName, entryFile))
-      : outDir
-    args = [
-      ...cliPrefix,
-      'build',
-      entryFile,
-      '--base',
-      './',
-      ...(options.outputName || options.outputDir ? ['--out', path.relative(projectPath, expectedOut)] : [])
-    ]
+    expectedOut = options.outputName ? path.join(outDir, safeOutputName(options.outputName, entryFile)) : outDir
+    args = [...cliPrefix, 'build', entryFile, '--base', './', '--out', path.relative(projectPath, expectedOut)]
   } else {
     const outDir = resolveProjectOutputDir(projectPath, options.outputDir)
     await fs.mkdirp(outDir)
@@ -126,20 +135,24 @@ export async function runSingleExport(
     }
   }
 
+  const outputRelative = path.relative(path.resolve(expectedOut), path.resolve(projectPath))
+  if (
+    !outputRelative ||
+    (!outputRelative.startsWith('..') && !path.isAbsolute(outputRelative)) ||
+    path.resolve(expectedOut) === path.resolve(projectPath, entryFile)
+  )
+    throw new Error('Thư mục/tệp xuất không được ghi đè nguồn dự án')
+  if (
+    path
+      .relative(projectPath, expectedOut)
+      .split(path.sep)
+      .some((part) => ['.git', 'node_modules', 'setup', 'components', 'public'].includes(part))
+  )
+    throw new Error('Không được xuất đè lên tài nguyên dự án')
   emitLog(`[Export] Thực thi: ${cmd} ${args.join(' ')}`)
 
   try {
-    const proc = execa(cmd, args, {
-      cwd: projectPath,
-      env,
-      buffer: false,
-      stdin: 'ignore',
-      reject: false
-    })
-    proc.stdout?.on('data', (data) => emitLog(data.toString().trim()))
-    proc.stderr?.on('data', (data) => emitLog(data.toString().trim()))
-
-    const result = await proc
+    const result = await runTaskProcess(cmd, args, { cwd: projectPath, env }, signal, emitLog)
     if (result.exitCode !== 0) {
       const details = `${result.stderr || ''}\n${result.stdout || ''}`
       const upgradeHint = /unsupported exporting format/i.test(details)
@@ -156,7 +169,22 @@ export async function runSingleExport(
   }
 }
 
+export async function trustExport(projectPath: string, signal?: AbortSignal): Promise<{ ignoreScripts: boolean }> {
+  const project = projectStore.getProjects().find((item) => item.path === projectPath)
+  if (!project) throw new Error('Dự án chưa được đăng ký')
+  const trust = await processManager.requestInstallTrust(
+    project.id,
+    'Xuất Slidev: chạy cấu hình, plugin và component của dự án',
+    signal
+  )
+  if (!trust.approved) throw new Error('Đã huỷ xuất dự án chưa tin cậy')
+  return trust
+}
+
 export function registerExportIpc(): void {
+  ipcMain.handle('export:cancel', (event, root: string) =>
+    taskRegistry.cancel(`export:${assertRegisteredProjectRoot(root)}`, event.sender.id)
+  )
   ipcMain.handle(
     'export:run',
     async (event, projectPath: string, entryFile: string, format: ExportFormat, options: ExportOptions = {}) => {
@@ -165,7 +193,10 @@ export function registerExportIpc(): void {
       const emitLog = (message: string): void => {
         if (win && !win.isDestroyed()) win.webContents.send('export:log', message)
       }
-      return runSingleExport(projectPath, entryFile, format, options || {}, emitLog)
+      return taskRegistry.run(`export:${projectPath}`, event.sender, async (signal) => {
+        await trustExport(projectPath, signal)
+        return runSingleExport(projectPath, entryFile, format, options || {}, emitLog, false, signal)
+      })
     }
   )
 
@@ -183,38 +214,44 @@ export function registerExportIpc(): void {
       const emitLog = (message: string): void => {
         if (win && !win.isDestroyed()) win.webContents.send('export:log', message)
       }
-      const results: BatchExportResult[] = []
+      return taskRegistry.run(`export:${projectPath}`, event.sender, async (signal) => {
+        await trustExport(projectPath, signal)
+        const results: BatchExportResult[] = []
 
-      for (let index = 0; index < entryFiles.length; index += 1) {
-        const file = entryFiles[index]
-        if (win && !win.isDestroyed()) {
-          win.webContents.send('export:batch-progress', {
-            current: index + 1,
-            total: entryFiles.length,
-            file
-          })
-        }
+        for (let index = 0; index < entryFiles.length; index += 1) {
+          if (signal.aborted) throw new Error('Đã huỷ tác vụ xuất')
+          const file = entryFiles[index]
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('export:batch-progress', {
+              current: index + 1,
+              total: entryFiles.length,
+              file
+            })
+          }
 
-        const entryStem = path.basename(file, path.extname(file))
-        const outputName = options.outputName
-          ? `${options.outputName}-${entryStem}`
-          : format === 'build'
-            ? entryStem
-            : undefined
-        try {
-          const result = await runSingleExport(
-            projectPath,
-            file,
-            format,
-            { ...options, outputName },
-            emitLog
-          )
-          results.push({ file, success: true, outputPath: result.outputPath })
-        } catch (err: any) {
-          results.push({ file, success: false, error: err.message || String(err) })
+          const entryStem = path.basename(file, path.extname(file))
+          const outputName = options.outputName
+            ? `${options.outputName}-${entryStem}`
+            : format === 'build'
+              ? entryStem
+              : undefined
+          try {
+            const result = await runSingleExport(
+              projectPath,
+              file,
+              format,
+              { ...options, outputName },
+              emitLog,
+              false,
+              signal
+            )
+            results.push({ file, success: true, outputPath: result.outputPath })
+          } catch (err: any) {
+            results.push({ file, success: false, error: err.message || String(err) })
+          }
         }
-      }
-      return results
+        return results
+      })
     }
   )
 
@@ -234,17 +271,20 @@ export function registerExportIpc(): void {
     emitLog('[Export] Đang cài playwright-chromium vào dự án...')
     const packageManager = projectStore.getSettings().server.packageManager
     const install = getInstallCommand(packageManager)
-    const result = await installQueue.run(`export:${projectPath}`, async () => {
-      const proc = execa(install.command, install.args, {
-        cwd: projectPath,
-        env: buildEnv(projectStore.getSettings()),
-        buffer: false,
-        stdin: 'ignore',
-        reject: false
-      })
-      proc.stdout?.on('data', (data) => emitLog(data.toString().trim()))
-      proc.stderr?.on('data', (data) => emitLog(data.toString().trim()))
-      return proc
+    const result = await taskRegistry.run(`export:${projectPath}`, event.sender, async (signal) => {
+      const trust = await trustExport(projectPath, signal)
+      return installQueue.run(
+        `export:${projectPath}`,
+        () =>
+          runTaskProcess(
+            install.command,
+            [...install.args, ...(trust.ignoreScripts ? ['--ignore-scripts'] : [])],
+            { cwd: projectPath, env: buildEnv(projectStore.getSettings()) },
+            signal,
+            emitLog
+          ),
+        signal
+      )
     })
 
     if (result.exitCode !== 0) {

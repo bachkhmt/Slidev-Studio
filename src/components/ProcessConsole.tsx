@@ -1,3 +1,4 @@
+import { useProcessLogs } from '../state/processStore'
 import React, { useRef, useEffect, useState } from 'react'
 import { Terminal, Trash2, Copy, Check, ChevronDown } from 'lucide-react'
 
@@ -9,12 +10,13 @@ export interface LogEntry {
 }
 
 interface ProcessConsoleProps {
-  logs: LogEntry[]
+  projectId: string
   onClear: () => void
   onClose?: () => void
 }
 
-export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ logs, onClear, onClose }) => {
+export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ projectId, onClear, onClose }) => {
+  const logs = useProcessLogs(projectId)
   const containerRef = useRef<HTMLDivElement>(null)
   const [autoScroll, setAutoScroll] = useState<boolean>(true)
   const [copied, setCopied] = useState<boolean>(false)
@@ -35,7 +37,7 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ logs, onClear, o
 
   const handleCopy = () => {
     const allText = logs.map((l) => (l.time ? `[${l.time}] ${l.text}` : l.text)).join('\n')
-    navigator.clipboard.writeText(allText).then(() => {
+    void navigator.clipboard.writeText(allText).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     })
@@ -93,11 +95,7 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ logs, onClear, o
       </div>
 
       {/* Log lines container */}
-      <div
-        ref={containerRef}
-        className="flex-1 overflow-y-auto p-3 space-y-1 select-text"
-        onScroll={handleScroll}
-      >
+      <div ref={containerRef} className="flex-1 overflow-y-auto p-3 space-y-1 select-text" onScroll={handleScroll}>
         {logs.length === 0 ? (
           <div className="text-slate-600 italic">Chưa có log nào được ghi nhận.</div>
         ) : (
@@ -108,8 +106,8 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ logs, onClear, o
                 log.type === 'stderr'
                   ? 'text-rose-400'
                   : log.text.includes('ready in') || log.text.includes('http://localhost')
-                  ? 'text-emerald-400 font-bold'
-                  : 'text-slate-300'
+                    ? 'text-emerald-400 font-bold'
+                    : 'text-slate-300'
               }`}
             >
               {log.time && <span className="text-slate-600 mr-2 select-none">[{log.time}]</span>}

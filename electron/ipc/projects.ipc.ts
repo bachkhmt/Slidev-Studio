@@ -14,11 +14,13 @@ function isSameOrInside(parentPath: string, candidatePath: string): boolean {
 
 export function registerProjectsIpc(): void {
   ipcMain.handle('projects:list', async (): Promise<ProjectItem[]> => {
-    return projectStore.getProjects()
+    return Promise.all(
+      projectStore.getProjects().map(async (project) => ({ ...project, missing: !(await fs.pathExists(project.path)) }))
+    )
   })
 
-  ipcMain.handle('projects:addFolder', async (event, folderPath?: string): Promise<ProjectItem> => {
-    let target = folderPath
+  ipcMain.handle('projects:addFolder', async (event): Promise<ProjectItem> => {
+    let target: string | undefined
     if (!target) {
       const win = BrowserWindow.fromWebContents(event.sender)
       const res = await dialog.showOpenDialog(win || BrowserWindow.getFocusedWindow()!, {
@@ -33,13 +35,28 @@ export function registerProjectsIpc(): void {
     return projectStore.addProjectFromFolder(target)
   })
 
-  ipcMain.handle('projects:remove', async (_event, id: string): Promise<boolean> => {
+  ipcMain.handle('projects:unregister', async (_event, id: string) => {
+    if (!(await processManager.stop(id, 'unregister'))) throw new Error('Chưa xác nhận được server đã dừng')
+    return projectStore.removeProject(id)
+  })
+  ipcMain.handle('projects:relocate', async (event, id: string) => {
+    if (!(await processManager.stop(id, 'relocate'))) throw new Error('Chưa xác nhận được server đã dừng')
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const result = await dialog.showOpenDialog(win!, {
+      title: 'Định vị lại thư mục dự án',
+      properties: ['openDirectory']
+    })
+    return result.canceled || !result.filePaths[0] ? null : projectStore.relocateProject(id, result.filePaths[0])
+  })
+
+  ipcMain.handle('projects:remove', async (_event, id: string, trash = true): Promise<boolean> => {
     const project = projectStore.getProject(id)
     if (!project) return false
 
     const stopped = await processManager.stop(id, 'project-removed')
     if (!stopped) throw new Error('Không thể xác nhận máy chủ đã dừng. Dự án vẫn được giữ trong danh sách để thử lại.')
 
+    if (!trash) return projectStore.removeProject(id)
     const projectPath = path.resolve(project.path)
     const stat = await fs.lstat(projectPath).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null
@@ -47,14 +64,17 @@ export function registerProjectsIpc(): void {
     })
 
     if (stat) {
-      if (stat.isSymbolicLink()) throw new Error('Không thể xoá dự án qua đường dẫn liên kết. Hãy mở thư mục thật rồi thêm lại dự án.')
+      if (stat.isSymbolicLink())
+        throw new Error('Không thể xoá dự án qua đường dẫn liên kết. Hãy mở thư mục thật rồi thêm lại dự án.')
       if (!stat.isDirectory()) throw new Error('Đường dẫn dự án không còn là thư mục nên không thể đưa vào Thùng rác.')
 
       const realProjectPath = canonicalPath(projectPath)
       const filesystemRoot = path.parse(realProjectPath).root
-      if (samePath(realProjectPath, filesystemRoot)
-        || samePath(realProjectPath, os.homedir())
-        || samePath(realProjectPath, projectStore.getConfigDir())) {
+      if (
+        samePath(realProjectPath, filesystemRoot) ||
+        samePath(realProjectPath, os.homedir()) ||
+        samePath(realProjectPath, projectStore.getConfigDir())
+      ) {
         throw new Error('Đường dẫn này chứa dữ liệu hệ thống hoặc cấu hình Slidev Studio nên không thể xoá.')
       }
 
@@ -78,10 +98,16 @@ export function registerProjectsIpc(): void {
     if (typeof partial?.name === 'string' && partial.name.trim().length >= 1 && partial.name.trim().length <= 100) {
       safe.name = partial.name.trim()
     }
-    if (partial?.preferredPort === undefined || (Number.isInteger(partial?.preferredPort) && partial.preferredPort! >= 1024 && partial.preferredPort! <= 65535)) {
+    if (
+      partial?.preferredPort === undefined ||
+      (Number.isInteger(partial?.preferredPort) && partial.preferredPort! >= 1024 && partial.preferredPort! <= 65535)
+    ) {
       if ('preferredPort' in (partial || {})) safe.preferredPort = partial.preferredPort
     }
-    if (Array.isArray(partial?.entryFiles) && partial.entryFiles.every((file) => typeof file === 'string' && file.endsWith('.md') && !/[\\/]|\.\./.test(file))) {
+    if (
+      Array.isArray(partial?.entryFiles) &&
+      partial.entryFiles.every((file) => typeof file === 'string' && file.endsWith('.md') && !/[\\/]|\.\./.test(file))
+    ) {
       safe.entryFiles = partial.entryFiles
     }
     return projectStore.updateProject(id, safe)
@@ -100,9 +126,12 @@ export function registerProjectsIpc(): void {
     return projectStore.getSettings()
   })
 
-  ipcMain.handle('projects:updateSettings', async (_event, partial: DeepPartial<ReturnType<typeof projectStore.getSettings>>) => {
-    return projectStore.updateSettings(partial)
-  })
+  ipcMain.handle(
+    'projects:updateSettings',
+    async (_event, partial: DeepPartial<ReturnType<typeof projectStore.getSettings>>) => {
+      return projectStore.updateSettings(partial)
+    }
+  )
 
   ipcMain.handle('projects:selectDirectory', async (event, title?: string): Promise<string | null> => {
     const win = BrowserWindow.fromWebContents(event.sender)

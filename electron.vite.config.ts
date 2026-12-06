@@ -44,6 +44,21 @@ export default defineConfig({
         '@': resolve('src')
       }
     },
-    plugins: [react()]
+    plugins: [
+      react(),
+      {
+        name: 'development-csp',
+        transformIndexHtml(html, context) {
+          return context.server
+            ? html
+                .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
+                .replace(
+                  "connect-src 'self'",
+                  "connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*"
+                )
+            : html
+        }
+      }
+    ]
   }
 })

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fs from 'fs-extra'
 import os from 'os'
 import path from 'path'
@@ -255,4 +255,31 @@ describe('real Git collaboration through local bare remote', () => {
     expect(await git(root, ['rev-parse', 'HEAD'])).toBe(sha)
     expect(await fs.readFile(path.join(root, manifest.sections[0].file), 'utf8')).toContain('Offline draft')
   })
+})
+
+it('caches branch for repeated saves, expires it and invalidates on checkout', async () => {
+  const root = await clone(),
+    svc = service()
+  await svc.select(root, '01-intro')
+  const calls = vi.spyOn(CollabGit.prototype, 'run')
+  const target = path.join(root, manifest.sections[0].file)
+  try {
+    for (let i = 0; i < 3; i++) await svc.writeFile(root, target, `# Save ${i}\n`)
+    expect(calls.mock.calls.filter(([args]) => args[0] === 'branch')).toHaveLength(1)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 2500)
+    await svc.writeFile(root, target, '# Expired\n')
+    expect(calls.mock.calls.filter(([args]) => args[0] === 'branch')).toHaveLength(2)
+    clock.mockRestore()
+    await svc.draft(root)
+    await svc.select(root, '01-intro')
+    calls.mockClear()
+    await svc.writeFile(root, target, '# After checkout\n')
+    expect(calls.mock.calls.filter(([args]) => args[0] === 'branch')).toHaveLength(1)
+    await svc.draft(root)
+    await git(root, ['checkout', 'main'])
+    await expect(svc.writeFile(root, target, '# Wrong branch')).rejects.toThrow(/phân công/)
+  } finally {
+    vi.restoreAllMocks()
+  }
 })

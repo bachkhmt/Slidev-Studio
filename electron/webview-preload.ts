@@ -1,3 +1,8 @@
+import { foldText, countNonOverlapping } from '../shared/preview/textNormalize'
+import { createWheelGesture } from '../shared/preview/wheelGesture'
+import { SLIDEV_SELECTORS, probeSlidevDom } from '../shared/preview/slidevDom'
+import { readSlidevRoutes, pushSlidevRoute } from './webview/mainWorldBridge'
+import type { SlidevRoutes } from '../shared/preview/routes'
 import { ipcRenderer } from 'electron'
 
 type NavMode = 'paged' | 'scroll-vertical' | 'scroll-horizontal'
@@ -16,28 +21,56 @@ type Config = {
 }
 
 let config: Config = {
-  navMode: 'paged', wheelAxis: 'both', scrollSnap: true, slideGapPx: 24,
-  fitMode: 'fit-width', zoomFactor: 1, colorScheme: 'follow-app', appThemeKind: 'dark',
-  sourceJumpEnabled: true, sourceJumpTrigger: 'alt-click'
+  navMode: 'paged',
+  wheelAxis: 'both',
+  scrollSnap: true,
+  slideGapPx: 24,
+  fitMode: 'fit-width',
+  zoomFactor: 1,
+  colorScheme: 'follow-app',
+  appThemeKind: 'dark',
+  sourceJumpEnabled: true,
+  sourceJumpTrigger: 'alt-click'
 }
 let currentSlide = 1
-let lastWheelAt = 0
-let wheelAccumulator = 0
+let wheelGesture = createWheelGesture({}, 'both')
+let wheelOverScrollable = false
 let lastReportedSlide = 0
 let observer: IntersectionObserver | null = null
+let observedItems: HTMLElement[] = []
+let observedIndexes = new Map<HTMLElement, number>()
+let observedContainer: HTMLElement | null = null
 let mutationObserver: MutationObserver | null = null
 let mutationTimer: ReturnType<typeof setTimeout> | null = null
-let activeScrollSlides: HTMLElement[] = []
 let activeScrollContainer: HTMLElement | null = null
 let lastSlideCount = -1
 let lastReportedTotal = 0
 let lastHover: HTMLElement | null = null
 let pendingHoverEvent: PointerEvent | null = null
 let hoverFrame = 0
-let dragStart: { x: number; scrollLeft: number; target: HTMLElement } | null = null
+let dragStart: { x: number; scrollLeft: number; target: HTMLElement; pointerId: number; dragging: boolean } | null =
+  null
 let eventsAttached = false
 
-const slideSelector = '[data-slidev-no], [data-slide-no], .slidev-page, .slidev-slide, .slide'
+const slideSelector = SLIDEV_SELECTORS.slide
+let routes: SlidevRoutes | null = null
+let refreshingRoutes: Promise<void> | null = null
+function refreshRoutes(): Promise<void> {
+  if (refreshingRoutes) return refreshingRoutes
+  refreshingRoutes = readSlidevRoutes()
+    .then((value) => {
+      routes = value
+    })
+    .finally(() => {
+      refreshingRoutes = null
+    })
+  return refreshingRoutes
+}
+let capabilityKey = ''
+let capabilityTimer: ReturnType<typeof setTimeout> | null = null
+let pendingScrollToCurrent = false
+let appliedSlides = new WeakSet<HTMLElement>()
+let suppressClickUntil = 0
 
 function routeSlide(): number {
   if (location.pathname.replace(/\/$/, '') === '/overview') {
@@ -49,36 +82,21 @@ function routeSlide(): number {
 }
 
 function getSlideNumber(element: HTMLElement, index: number): number {
-  const value = element.getAttribute('data-slidev-no') || element.getAttribute('data-slide-no') || element.dataset.slidevNo
+  const value =
+    element.getAttribute('data-slidev-no') || element.getAttribute('data-slide-no') || element.dataset.slidevNo
   return Number(value) || index + 1
 }
 
 function slideMeta(no: number): { start?: number; filepath?: string; no?: number } | undefined {
-  try {
-    const app = document.querySelector('#app') as (HTMLElement & { __vue_app__?: any }) | null
-    const router = app?.__vue_app__?.config?.globalProperties?.$router
-    const route = router?.getRoutes?.().find((item: any) => item.meta?.slide?.no === no)
-    const slide = route?.meta?.slide
-    if (slide) return { start: Number(slide.start) || undefined, filepath: slide.filepath, no: slide.no }
-  } catch {
-    // Slidev's internal Vue router metadata is optional and version-specific.
-  }
-  return undefined
+  return routes?.routes.find((route) => route.no === no)
 }
 
 function sendSlide(no: number): void {
   const safeNo = Math.max(1, Math.floor(no || 1))
   currentSlide = safeNo
+  if (safeNo !== lastReportedSlide) void refreshRoutes().then(() => sendSlide(currentSlide))
   const slides = document.querySelectorAll(slideSelector).length
-  let total = slides
-  try {
-    const app = document.querySelector('#app') as (HTMLElement & { __vue_app__?: any }) | null
-    const router = app?.__vue_app__?.config?.globalProperties?.$router
-    const numbers = router?.getRoutes?.().map((route: any) => Number(route.meta?.slide?.no)).filter((value: number) => Number.isFinite(value))
-    if (numbers?.length) total = Math.max(...numbers)
-  } catch {
-    // Use rendered DOM slide count when route metadata is not exposed.
-  }
+  const total = routes?.total || slides
   const safeTotal = Math.max(total, safeNo)
   if (safeNo === lastReportedSlide && safeTotal === lastReportedTotal) return
   lastReportedSlide = safeNo
@@ -88,22 +106,32 @@ function sendSlide(no: number): void {
 
 function findSlides(): HTMLElement[] {
   const all = Array.from(document.querySelectorAll(slideSelector)) as HTMLElement[]
-  const withData = all.filter((element) => element.hasAttribute('data-slidev-no') || element.hasAttribute('data-slide-no'))
-  const candidates = withData.length ? withData : all.filter((element) => element.matches('.slidev-page, .slidev-slide, .slide'))
-  return candidates.filter((element, index) => !candidates.slice(0, index).some((parent) => parent.contains(element)))
+  const withData = all.filter(
+    (element) => element.hasAttribute('data-slidev-no') || element.hasAttribute('data-slide-no')
+  )
+  const candidates = withData.length ? withData : all.filter((element) => element.matches(SLIDEV_SELECTORS.bareSlide))
+  const candidateSet = new Set(candidates)
+  return candidates.filter((element) => {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement)
+      if (candidateSet.has(parent)) return false
+    return true
+  })
 }
 
 function findSlideItems(slides: HTMLElement[]): HTMLElement[] {
-  return slides.map((slide) => slide.closest('.overview-slide-block, .print-slide-container') as HTMLElement | null || slide)
-    .filter((item, index, items) => items.indexOf(item) === index)
+  return [...new Set(slides.map((slide) => (slide.closest(SLIDEV_SELECTORS.item) as HTMLElement | null) || slide))]
 }
 
 function findSlideListContainer(items: HTMLElement[]): HTMLElement | null {
-  const overviewScroller = document.querySelector('main') as HTMLElement | null
-  if (location.pathname.replace(/\/$/, '') === '/overview' && overviewScroller && items.every((item) => overviewScroller.contains(item))) {
+  const overviewScroller = document.querySelector(SLIDEV_SELECTORS.overviewList) as HTMLElement | null
+  if (
+    location.pathname.replace(/\/$/, '') === '/overview' &&
+    overviewScroller &&
+    items.every((item) => overviewScroller.contains(item))
+  ) {
     return overviewScroller
   }
-  const printContent = document.getElementById('print-content')
+  const printContent = document.querySelector(SLIDEV_SELECTORS.printList) as HTMLElement | null
   if (printContent && items.every((item) => printContent.contains(item))) return printContent
   let container = items[0]?.parentElement || null
   while (container && !items.every((item) => container!.contains(item))) container = container.parentElement
@@ -143,36 +171,79 @@ function applySlideZoom(item: HTMLElement, fitToViewport: boolean): void {
   item.dataset.studioAppliedZoom = String(zoom)
 }
 
-function applyPageMode(scrollToCurrent = false): void {
+function applyColors(): string {
+  const previewBg =
+    config.colorScheme === 'follow-app'
+      ? config.appThemeBg || (config.appThemeKind === 'dark' ? '#020617' : '#ffffff')
+      : config.colorScheme === 'dark'
+        ? '#020617'
+        : config.colorScheme === 'light'
+          ? '#ffffff'
+          : 'transparent'
+  document.body.style.backgroundColor = previewBg
+  document.documentElement.style.colorScheme =
+    config.colorScheme === 'follow-app'
+      ? config.appThemeKind
+      : config.colorScheme === 'slide-default'
+        ? ''
+        : config.colorScheme
+  document.documentElement.dataset.studioColorScheme =
+    config.colorScheme === 'follow-app' ? config.appThemeKind : config.colorScheme
+  document.documentElement.classList.toggle(
+    'dark',
+    config.colorScheme === 'dark' || (config.colorScheme === 'follow-app' && config.appThemeKind === 'dark')
+  )
+
+  if (activeScrollContainer) activeScrollContainer.style.backgroundColor = previewBg
+  return previewBg
+}
+
+function applyPageMode(scrollToCurrent = false, changedOnly = false): void {
   if (!document.documentElement || !document.body) return
   const isOverview = location.pathname.replace(/\/$/, '') === '/overview'
-  const previewBg = config.colorScheme === 'follow-app' ? (config.appThemeBg || (config.appThemeKind === 'dark' ? '#020617' : '#ffffff'))
-    : config.colorScheme === 'dark' ? '#020617' : config.colorScheme === 'light' ? '#ffffff' : 'transparent'
-  if (!document.querySelector('style[data-studio-scroll-style]')) {
+  const previewBg = applyColors()
+  if (!document.querySelector(SLIDEV_SELECTORS.scrollStyle)) {
     const style = document.createElement('style')
     style.dataset.studioScrollStyle = 'true'
-    style.textContent = '@media screen{.slidev-page,.slidev-slide{break-after:auto!important;page-break-after:auto!important;break-inside:avoid!important;page-break-inside:avoid!important}}#app .overview-slide-block>.select-none.text-right,#app .overview-slide-action{display:none!important}'
+    style.textContent =
+      '@media screen{.slidev-page,.slidev-slide{break-after:auto!important;page-break-after:auto!important;break-inside:avoid!important;page-break-inside:avoid!important}}#app .overview-slide-block>.select-none.text-right,#app .overview-slide-action{display:none!important}'
     document.head?.appendChild(style)
   }
-  document.body.style.backgroundColor = previewBg
-  document.documentElement.style.colorScheme = config.colorScheme === 'follow-app' ? config.appThemeKind : config.colorScheme === 'slide-default' ? '' : config.colorScheme
-  document.documentElement.dataset.studioColorScheme = config.colorScheme === 'follow-app' ? config.appThemeKind : config.colorScheme
-  document.documentElement.classList.toggle('dark', config.colorScheme === 'dark' || (config.colorScheme === 'follow-app' && config.appThemeKind === 'dark'))
 
   const slides = findSlides()
+  if (config.navMode !== 'paged') {
+    const report = () => {
+      const result = probeSlidevDom(document)
+      const key = `${location.pathname}:${config.navMode}:${result.slideCount}:${result.ok}`
+      if (key !== capabilityKey) {
+        capabilityKey = key
+        ipcRenderer.sendToHost('studio:capabilities', result)
+      }
+    }
+    if (capabilityTimer) clearTimeout(capabilityTimer)
+    if (slides.length) report()
+    else capabilityTimer = setTimeout(report, 1200)
+  }
+  if (scrollToCurrent && config.navMode !== 'paged') pendingScrollToCurrent = true
+  const changedSlides = slides.filter((slide) => !appliedSlides.has(slide))
+  appliedSlides = new WeakSet(slides)
   lastSlideCount = slides.length
-  if (observer) observer.disconnect()
 
   if (config.navMode === 'paged') {
+    observer?.disconnect()
+    observer = null
+    observedItems = []
+    observedContainer = null
     activeScrollContainer = null
-    activeScrollSlides = []
     document.documentElement.style.overflow = 'hidden'
     document.body.style.overflow = 'hidden'
     document.documentElement.style.height = ''
     document.body.style.height = ''
     document.documentElement.style.scrollSnapType = ''
     document.body.style.scrollSnapType = ''
-    slides.forEach((slide) => { slide.style.scrollSnapAlign = '' })
+    slides.forEach((slide) => {
+      slide.style.scrollSnapAlign = ''
+    })
     findSlideItems(slides).forEach((item) => applySlideZoom(item, true))
     return
   }
@@ -182,7 +253,6 @@ function applyPageMode(scrollToCurrent = false): void {
   const container = findSlideListContainer(items)
   if (!container) return
   const horizontal = config.navMode === 'scroll-horizontal'
-  activeScrollSlides = items
   activeScrollContainer = container
   document.documentElement.style.height = '100%'
   document.body.style.height = '100%'
@@ -216,7 +286,7 @@ function applyPageMode(scrollToCurrent = false): void {
     const aspectRatio = slideRect && slideRect.height > 0 ? slideRect.width / slideRect.height : 16 / 9
     const availableWidth = Math.max(240, window.innerWidth - padding * 2)
     const availableHeight = Math.max(180, window.innerHeight - padding * 2)
-    items.forEach((item) => {
+    ;(changedOnly ? findSlideItems(changedSlides) : items).forEach((item) => {
       item.style.boxSizing = 'border-box'
       item.style.display = 'flex'
       item.style.flex = horizontal ? '0 0 100%' : 'none'
@@ -228,27 +298,29 @@ function applyPageMode(scrollToCurrent = false): void {
       item.style.borderTop = '0'
       item.style.justifyContent = 'center'
       item.style.alignItems = 'center'
-      const indexRail = item.querySelector(':scope > .select-none.text-right') as HTMLElement | null
+      const indexRail = item.querySelector(SLIDEV_SELECTORS.indexRail) as HTMLElement | null
       if (indexRail) indexRail.style.display = 'none'
-      const card = item.querySelector(':scope > .flex.flex-col') as HTMLElement | null
+      const card = item.querySelector(SLIDEV_SELECTORS.card) as HTMLElement | null
       if (card) {
-        if (!card.dataset.studioOriginalWidth) card.dataset.studioOriginalWidth = card.style.width || `${card.getBoundingClientRect().width}px`
+        if (!card.dataset.studioOriginalWidth)
+          card.dataset.studioOriginalWidth = card.style.width || `${card.getBoundingClientRect().width}px`
         const originalWidth = Number.parseFloat(card.dataset.studioOriginalWidth)
-        const width = config.fitMode === 'fit-height'
-          ? Math.min(availableWidth, availableHeight * aspectRatio, 1280)
-          : config.fitMode === 'manual'
-            ? Math.min(availableWidth, originalWidth || 450)
-            : Math.min(availableWidth, 1280)
+        const width =
+          config.fitMode === 'fit-height'
+            ? Math.min(availableWidth, availableHeight * aspectRatio, 1280)
+            : config.fitMode === 'manual'
+              ? Math.min(availableWidth, originalWidth || 450)
+              : Math.min(availableWidth, 1280)
         card.style.width = `${Math.max(240, width)}px`
         card.style.maxWidth = '100%'
         card.style.margin = '0'
       }
       applySlideZoom(item, false)
     })
-    const root = document.querySelector('#app > div') as HTMLElement | null
-    const nav = root?.querySelector(':scope > nav') as HTMLElement | null
-    const summary = root?.querySelector(':scope > div.absolute') as HTMLElement | null
-    const main = root?.querySelector(':scope > main') as HTMLElement | null
+    const root = document.querySelector(SLIDEV_SELECTORS.root) as HTMLElement | null
+    const nav = root?.querySelector(SLIDEV_SELECTORS.rootNav) as HTMLElement | null
+    const summary = root?.querySelector(SLIDEV_SELECTORS.rootSummary) as HTMLElement | null
+    const main = root?.querySelector(SLIDEV_SELECTORS.rootMain) as HTMLElement | null
     if (nav) nav.style.display = 'none'
     if (summary) summary.style.display = 'none'
     if (main) {
@@ -262,56 +334,74 @@ function applyPageMode(scrollToCurrent = false): void {
       main.style.flexWrap = 'nowrap'
       main.style.alignItems = horizontal ? 'center' : ''
     }
-  } else items.forEach((item) => {
-    const original = rememberSlideSize(item)
-    item.style.boxSizing = 'border-box'
-    item.style.flex = horizontal ? '0 0 auto' : ''
-    item.style.scrollSnapAlign = config.scrollSnap ? 'start' : ''
-    item.style.margin = horizontal ? '0' : '0 auto'
-    if (config.fitMode === 'fit-width') {
-      item.style.width = 'min(100%, 1280px)'
-      item.style.height = 'auto'
-      item.style.aspectRatio = original.aspectRatio
-      item.style.maxWidth = '100%'
-    } else if (config.fitMode === 'fit-height') {
-      item.style.height = 'calc(100vh - 2rem)'
-      item.style.width = 'auto'
-      item.style.aspectRatio = original.aspectRatio
-      item.style.maxWidth = '100%'
-    } else {
-      item.style.width = original.width
-      item.style.height = original.height
-      item.style.aspectRatio = ''
-      item.style.maxWidth = ''
-    }
-    applySlideZoom(item, false)
-  })
+  } else
+    (changedOnly ? findSlideItems(changedSlides) : items).forEach((item) => {
+      const original = rememberSlideSize(item)
+      item.style.boxSizing = 'border-box'
+      item.style.flex = horizontal ? '0 0 auto' : ''
+      item.style.scrollSnapAlign = config.scrollSnap ? 'start' : ''
+      item.style.margin = horizontal ? '0' : '0 auto'
+      if (config.fitMode === 'fit-width') {
+        item.style.width = 'min(100%, 1280px)'
+        item.style.height = 'auto'
+        item.style.aspectRatio = original.aspectRatio
+        item.style.maxWidth = '100%'
+      } else if (config.fitMode === 'fit-height') {
+        item.style.height = 'calc(100vh - 2rem)'
+        item.style.width = 'auto'
+        item.style.aspectRatio = original.aspectRatio
+        item.style.maxWidth = '100%'
+      } else {
+        item.style.width = original.width
+        item.style.height = original.height
+        item.style.aspectRatio = ''
+        item.style.maxWidth = ''
+      }
+      applySlideZoom(item, false)
+    })
 
-  observer = new IntersectionObserver((entries) => {
-    const best = entries.filter((entry) => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
-    if (!best) return
-    const element = best.target as HTMLElement
-    sendSlide(getSlideNumber(element, items.indexOf(element)))
-  }, { root: container, threshold: [0.2, 0.45, 0.65, 0.85] })
-  items.forEach((item) => observer?.observe(item))
+  if (!observer || observedContainer !== container) {
+    observer?.disconnect()
+    observedContainer = container
+    observedItems = []
+    observer = new IntersectionObserver(
+      (entries) => {
+        const best = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
+        if (!best || pendingScrollToCurrent) return
+        const element = best.target as HTMLElement
+        sendSlide(getSlideNumber(element, observedIndexes.get(element) ?? 0))
+      },
+      { root: container, threshold: [0.2, 0.45, 0.65, 0.85] }
+    )
+  }
+  const nextItems = new Set(items),
+    previousItems = new Set(observedItems)
+  observedItems.filter((item) => !nextItems.has(item)).forEach((item) => observer?.unobserve(item))
+  items.filter((item) => !previousItems.has(item)).forEach((item) => observer?.observe(item))
+  observedItems = items
+  observedIndexes = new Map(items.map((item, index) => [item, index]))
 
-  if (scrollToCurrent && (config.navMode === 'scroll-vertical' || config.navMode === 'scroll-horizontal')) {
+  if (pendingScrollToCurrent && (config.navMode === 'scroll-vertical' || config.navMode === 'scroll-horizontal')) {
     const currentIndex = slides.findIndex((slide, index) => getSlideNumber(slide, index) === currentSlide)
     const currentItem = currentIndex >= 0 ? items[currentIndex] : undefined
-    currentItem?.scrollIntoView({ block: 'start', inline: 'start' })
+    if (currentItem) {
+      currentItem.scrollIntoView({ behavior: 'instant', block: 'start', inline: 'start' })
+      pendingScrollToCurrent = false
+    }
   }
 }
 
 function gotoSlide(no: number): void {
+  if (!Number.isInteger(no) || no < 1 || no > 100000) return
   currentSlide = Math.max(1, Number(no) || 1)
   if (config.navMode === 'paged') {
     if (routeSlide() !== currentSlide) {
-      try {
-        const root = document.querySelector('#app') as (HTMLElement & { __vue_app__?: any }) | null
-        const router = root?.__vue_app__?.config?.globalProperties?.$router
-        if (router?.push) void router.push(`/${currentSlide}`).then(() => sendSlide(currentSlide)).catch(() => { location.href = `${location.origin}/${currentSlide}` })
+      void pushSlidevRoute(currentSlide).then((ok) => {
+        if (ok) sendSlide(currentSlide)
         else location.href = `${location.origin}/${currentSlide}`
-      } catch { location.href = `${location.origin}/${currentSlide}` }
+      })
     } else sendSlide(currentSlide)
     return
   }
@@ -329,29 +419,36 @@ function triggerPagedNavigation(direction: number): void {
 
 function handleWheel(event: WheelEvent): void {
   if (!config || event.ctrlKey || event.metaKey) return
-  if (config.navMode === 'paged') {
+  const sample = {
+    t: Date.now(),
+    dx: event.deltaX,
+    dy: event.deltaY,
+    deltaMode: event.deltaMode as 0 | 1 | 2,
+    viewportHeight: window.innerHeight
+  }
+  if (config.navMode === 'paged' && wheelGesture.isNewGesture(sample)) {
+    wheelOverScrollable = false
     let scrollable = (event.target as HTMLElement | null)?.closest?.('*') as HTMLElement | null
     while (scrollable && scrollable !== document.body) {
       const style = getComputedStyle(scrollable)
-      const canScrollY = scrollable.scrollHeight > scrollable.clientHeight && ['auto', 'scroll'].includes(style.overflowY)
+      const canScrollY =
+        scrollable.scrollHeight > scrollable.clientHeight && ['auto', 'scroll'].includes(style.overflowY)
       const canScrollX = scrollable.scrollWidth > scrollable.clientWidth && ['auto', 'scroll'].includes(style.overflowX)
-      if ((Math.abs(event.deltaY) > Math.abs(event.deltaX) && canScrollY) || (Math.abs(event.deltaX) >= Math.abs(event.deltaY) && canScrollX)) return
+      if (
+        (Math.abs(event.deltaY) > Math.abs(event.deltaX) && canScrollY) ||
+        (Math.abs(event.deltaX) >= Math.abs(event.deltaY) && canScrollX)
+      ) {
+        wheelOverScrollable = true
+        break
+      }
       scrollable = scrollable.parentElement
     }
   }
-  const axis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'horizontal' : 'vertical'
   if (config.navMode === 'paged') {
-    if (config.wheelAxis !== 'both' && config.wheelAxis !== axis) return
-    const delta = axis === 'horizontal' ? event.deltaX : event.deltaY
-    if (Math.abs(delta) < 8) return
+    const direction = wheelGesture.feed(sample)
+    if (wheelOverScrollable) return
     event.preventDefault()
-    wheelAccumulator += delta
-    const now = Date.now()
-    if (now - lastWheelAt < 350 || Math.abs(wheelAccumulator) < 75) return
-    const direction = wheelAccumulator > 0 ? 1 : -1
-    wheelAccumulator = 0
-    lastWheelAt = now
-    triggerPagedNavigation(direction)
+    if (direction) triggerPagedNavigation(direction)
     return
   }
   if (config.navMode === 'scroll-horizontal' && activeScrollContainer) {
@@ -363,8 +460,19 @@ function handleWheel(event: WheelEvent): void {
   }
 }
 
-function clickPayload(event: MouseEvent): void {
-  if (config.sourceJumpTrigger === 'click' && (event.target as HTMLElement | null)?.closest?.('a, button, input, textarea, select, summary, [role="button"], [data-v-click], video')) return
+async function clickPayload(event: MouseEvent): Promise<void> {
+  if (Date.now() < suppressClickUntil) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
+  }
+  if (
+    config.sourceJumpTrigger === 'click' &&
+    (event.target as HTMLElement | null)?.closest?.(
+      'a, button, input, textarea, select, summary, [role="button"], [data-v-click], video'
+    )
+  )
+    return
   const slide = (event.target as HTMLElement | null)?.closest(slideSelector) as HTMLElement | null
   if (!slide) return
   const selection = window.getSelection()?.toString().trim()
@@ -372,8 +480,17 @@ function clickPayload(event: MouseEvent): void {
   const node = range?.startContainer
   const text = node?.nodeType === Node.TEXT_NODE ? node.textContent || '' : ''
   const offset = range?.startOffset ?? 0
-  const clickedText = selection || text.slice(Math.max(0, text.slice(0, offset).search(/[\p{L}\p{N}_-]*$/u)), offset + (text.slice(offset).match(/^[\p{L}\p{N}_-]*/u)?.[0].length || 0)).trim()
-  const element = (node?.parentElement || event.target as HTMLElement).closest('p,li,h1,h2,h3,h4,h5,h6,td,blockquote,pre') as HTMLElement | null
+  const clickedText =
+    selection ||
+    text
+      .slice(
+        Math.max(0, text.slice(0, offset).search(/[\p{L}\p{N}_-]*$/u)),
+        offset + (text.slice(offset).match(/^[\p{L}\p{N}_-]*/u)?.[0].length || 0)
+      )
+      .trim()
+  const element = (node?.parentElement || (event.target as HTMLElement)).closest(
+    'p,li,h1,h2,h3,h4,h5,h6,td,blockquote,pre'
+  ) as HTMLElement | null
   const block = element || (event.target as HTMLElement)
   const pre = block.closest('pre') as HTMLElement | null
   let kind: 'text' | 'heading' | 'list' | 'code' | 'image' | 'table' | 'component' = 'text'
@@ -384,27 +501,29 @@ function clickPayload(event: MouseEvent): void {
   else if (block.closest('img,svg,video,canvas')) kind = 'image'
   const slides = findSlides()
   const hasSlideNumber = slide.hasAttribute('data-slidev-no') || slide.hasAttribute('data-slide-no')
-  const slideNo = hasSlideNumber || config.navMode !== 'paged'
-    ? getSlideNumber(slide, Math.max(0, slides.indexOf(slide))) || routeSlide()
-    : routeSlide()
-  const normalized = clickedText.toLocaleLowerCase()
+  const slideNo =
+    hasSlideNumber || config.navMode !== 'paged'
+      ? getSlideNumber(slide, Math.max(0, slides.indexOf(slide))) || routeSlide()
+      : routeSlide()
+  const normalized = foldText(clickedText)
   let beforeCount = 0
   if (normalized && node?.nodeType === Node.TEXT_NODE) {
     const walker = document.createTreeWalker(slide, NodeFilter.SHOW_TEXT)
     let current: Node | null
     while ((current = walker.nextNode())) {
       if (current === node) break
-      const hay = (current.textContent || '').toLocaleLowerCase()
-      let cursor = 0
-      while ((cursor = hay.indexOf(normalized, cursor)) !== -1) { beforeCount++; cursor += normalized.length }
+      if (current.parentElement?.closest('script,style,[aria-hidden="true"],.line-number,.line-numbers')) continue
+      beforeCount += countNonOverlapping(foldText(current.textContent || ''), normalized)
     }
-    const hay = text.toLocaleLowerCase()
-    let cursor = 0
-    while ((cursor = hay.indexOf(normalized, cursor)) !== -1 && cursor < offset) { beforeCount++; cursor += normalized.length }
+    // Count only complete occurrences before the clicked word's start, not the word itself.
+    const wordStart = selection ? offset : Math.max(0, text.slice(0, offset).search(/[\p{L}\p{N}_-]*$/u))
+    beforeCount += countNonOverlapping(foldText(text.slice(0, wordStart)), normalized)
   }
+
   const allPres = Array.from(slide.querySelectorAll('pre')) as HTMLElement[]
   const codeBlockIndex = pre ? allPres.indexOf(pre) : undefined
-  const codeLine = pre && node ? Math.max(0, Array.from(pre.querySelectorAll('.line')).findIndex((line) => line.contains(node))) : undefined
+  const codeLine =
+    pre && node ? Array.from(pre.querySelectorAll('.line')).findIndex((line) => line.contains(node)) : undefined
   const meta = slideMeta(slideNo)
   const payload = {
     slideNo,
@@ -414,85 +533,170 @@ function clickPayload(event: MouseEvent): void {
     kind: clickedText ? kind : 'component',
     codeLine: codeLine !== undefined && codeLine >= 0 ? codeLine : undefined,
     codeBlockIndex,
+    codeLang:
+      pre?.querySelector('code')?.className.match(/language-([\w-]+)/)?.[1] ||
+      pre?.getAttribute('data-lang') ||
+      undefined,
+    codeText: pre ? (pre.innerText || pre.textContent || '').slice(0, 200) : undefined,
+    codeLineText: pre && node ? (node.parentElement?.closest('.line')?.textContent || '').slice(0, 120) : undefined,
     slideMeta: meta,
     path: [block.tagName.toLowerCase(), ...Array.from(block.classList).slice(0, 3)].join('.')
   }
   event.preventDefault()
   event.stopImmediatePropagation()
+  await refreshRoutes()
+  payload.slideMeta = slideMeta(slideNo)
   ipcRenderer.sendToHost('studio:source-click', payload)
 }
 
 function attach(scrollToCurrent = false): void {
   if (!document.documentElement) return
   if (!eventsAttached) {
-  let resizeFrame = 0
-  window.addEventListener('resize', () => {
-    if (resizeFrame) cancelAnimationFrame(resizeFrame)
-    resizeFrame = requestAnimationFrame(() => {
-      resizeFrame = 0
-      applyPageMode(false)
-    })
-  }, { passive: true })
-  document.addEventListener('wheel', handleWheel, { passive: false, capture: true })
-  document.addEventListener('click', (event) => {
-    const mouse = event as MouseEvent
-    if (config.sourceJumpEnabled === false) return
-    if (config.sourceJumpTrigger === 'alt-click' && !mouse.altKey) return
-    if (config.sourceJumpTrigger === 'ctrl-click' && !mouse.ctrlKey) return
-    if (config.sourceJumpTrigger === 'double-click') return
-    clickPayload(mouse)
-  }, true)
-  document.addEventListener('dblclick', (event) => {
-    if (config.sourceJumpTrigger === 'double-click') clickPayload(event as MouseEvent)
-  }, true)
-  document.addEventListener('pointermove', (event) => {
-    pendingHoverEvent = event as PointerEvent
-    if (hoverFrame) return
-    hoverFrame = requestAnimationFrame(() => {
-      hoverFrame = 0
-      const mouse = pendingHoverEvent
-      if (!mouse) return
-      const active = config.sourceJumpTrigger === 'alt-click' ? mouse.altKey
-        : config.sourceJumpTrigger === 'ctrl-click' ? mouse.ctrlKey
-          : config.sourceJumpTrigger === 'click' || config.sourceJumpTrigger === 'double-click'
-      const target = active ? (mouse.target as HTMLElement | null)?.closest('p,li,h1,h2,h3,h4,h5,h6,td,blockquote') as HTMLElement | null : null
-      if (target === lastHover) return
-      lastHover?.removeAttribute('data-studio-jump-hover')
-      lastHover = target
-      lastHover?.setAttribute('data-studio-jump-hover', 'true')
-    })
-  }, true)
-  if (!document.querySelector('style[data-studio-jump-style]')) {
-    const hoverStyle = document.createElement('style')
-    hoverStyle.dataset.studioJumpStyle = 'true'
-    hoverStyle.textContent = '[data-studio-jump-hover="true"]{outline:2px solid rgba(59,130,246,.85)!important;outline-offset:2px!important;cursor:crosshair!important}'
-    document.head?.appendChild(hoverStyle)
-  }
-  document.addEventListener('pointerdown', (event) => {
-    if (config.navMode !== 'scroll-horizontal' || event.button !== 0) return
-    const target = activeScrollContainer
-    if (!target || (event.target as HTMLElement).closest('a,button,input,textarea,select')) return
-    dragStart = { x: event.clientX, scrollLeft: target.scrollLeft, target }
-    target.style.cursor = 'grabbing'
-  }, true)
-  document.addEventListener('pointermove', (event) => {
-    if (!dragStart) return
-    dragStart.target.scrollLeft = dragStart.scrollLeft - (event.clientX - dragStart.x)
-  }, true)
-  document.addEventListener('pointerup', () => {
-    if (dragStart) dragStart.target.style.cursor = ''
-    dragStart = null
-  }, true)
-  eventsAttached = true
+    let resizeFrame = 0
+    window.addEventListener(
+      'resize',
+      () => {
+        if (resizeFrame) cancelAnimationFrame(resizeFrame)
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = 0
+          applyPageMode(false)
+        })
+      },
+      { passive: true }
+    )
+    document.addEventListener('wheel', handleWheel, { passive: false, capture: true })
+    document.addEventListener(
+      'click',
+      (event) => {
+        const mouse = event as MouseEvent
+        if (Date.now() < suppressClickUntil) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          suppressClickUntil = 0
+          return
+        }
+        if (config.sourceJumpEnabled === false) return
+        if (config.sourceJumpTrigger === 'alt-click' && !mouse.altKey) return
+        if (config.sourceJumpTrigger === 'ctrl-click' && !mouse.ctrlKey) return
+        if (config.sourceJumpTrigger === 'double-click') return
+        void clickPayload(mouse)
+      },
+      true
+    )
+    document.addEventListener(
+      'dblclick',
+      (event) => {
+        if (config.sourceJumpEnabled !== false && config.sourceJumpTrigger === 'double-click')
+          void clickPayload(event as MouseEvent)
+      },
+      true
+    )
+    document.addEventListener(
+      'pointermove',
+      (event) => {
+        pendingHoverEvent = event as PointerEvent
+        if (hoverFrame) return
+        hoverFrame = requestAnimationFrame(() => {
+          hoverFrame = 0
+          const mouse = pendingHoverEvent
+          if (!mouse) return
+          const active =
+            config.sourceJumpTrigger === 'alt-click'
+              ? mouse.altKey
+              : config.sourceJumpTrigger === 'ctrl-click'
+                ? mouse.ctrlKey
+                : config.sourceJumpTrigger === 'click' || config.sourceJumpTrigger === 'double-click'
+          const target = active
+            ? ((mouse.target as HTMLElement | null)?.closest(
+                'p,li,h1,h2,h3,h4,h5,h6,td,blockquote'
+              ) as HTMLElement | null)
+            : null
+          if (target === lastHover) return
+          lastHover?.removeAttribute('data-studio-jump-hover')
+          lastHover = target
+          lastHover?.setAttribute('data-studio-jump-hover', 'true')
+        })
+      },
+      true
+    )
+    if (!document.querySelector(SLIDEV_SELECTORS.jumpStyle)) {
+      const hoverStyle = document.createElement('style')
+      hoverStyle.dataset.studioJumpStyle = 'true'
+      hoverStyle.textContent =
+        '[data-studio-jump-hover="true"]{outline:2px solid rgba(59,130,246,.85)!important;outline-offset:2px!important;cursor:crosshair!important}'
+      document.head?.appendChild(hoverStyle)
+    }
+    const finishDrag = () => {
+      if (!dragStart) return
+      const drag = dragStart
+      dragStart = null
+      drag.target.style.cursor = ''
+      if (drag.dragging) suppressClickUntil = Date.now() + 500
+      try {
+        if (drag.target.hasPointerCapture(drag.pointerId)) drag.target.releasePointerCapture(drag.pointerId)
+      } catch {
+        /* lost capture */
+      }
+    }
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (config.navMode !== 'scroll-horizontal' || event.button !== 0 || event.pointerType !== 'mouse') return
+        const target = activeScrollContainer
+        if (
+          !target ||
+          (event.target as HTMLElement).closest(
+            'a,button,input,textarea,select,[contenteditable],pre,video,[draggable],p,li,h1,h2,h3,h4,td'
+          )
+        )
+          return
+        if (window.getSelection()?.toString()) return
+        dragStart = {
+          x: event.clientX,
+          scrollLeft: target.scrollLeft,
+          target,
+          pointerId: event.pointerId,
+          dragging: false
+        }
+        try {
+          target.setPointerCapture(event.pointerId)
+        } catch {
+          finishDrag()
+        }
+      },
+      true
+    )
+    document.addEventListener(
+      'pointermove',
+      (event) => {
+        if (!dragStart) return
+        if (!event.buttons) {
+          finishDrag()
+          return
+        }
+        if (Math.abs(event.clientX - dragStart.x) < 4 && !dragStart.dragging) return
+        dragStart.dragging = true
+        dragStart.target.style.cursor = 'grabbing'
+        dragStart.target.scrollLeft = dragStart.scrollLeft - (event.clientX - dragStart.x)
+      },
+      true
+    )
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      document.addEventListener(name, finishDrag, true)
+    window.addEventListener('blur', finishDrag)
+    eventsAttached = true
   }
   mutationObserver?.disconnect()
   mutationObserver = new MutationObserver(() => {
     if (config.navMode === 'paged' || mutationTimer) return
     mutationTimer = setTimeout(() => {
       mutationTimer = null
-      if (config.navMode !== 'paged' && findSlides().length !== lastSlideCount) {
-        applyPageMode(false)
-        sendSlide(currentSlide)
+      if (
+        config.navMode !== 'paged' &&
+        (findSlides().length !== lastSlideCount || findSlides().some((slide) => !appliedSlides.has(slide)))
+      ) {
+        applyPageMode(false, true)
+        void refreshRoutes().then(() => sendSlide(currentSlide))
       }
     }, 150)
   })
@@ -512,8 +716,24 @@ function attach(scrollToCurrent = false): void {
 
 ipcRenderer.on('studio:set-mode', (_event, value: Partial<Config>) => {
   const modeChanged = value.navMode !== undefined && value.navMode !== config.navMode
-  config = { ...config, ...value }
-  attach(modeChanged)
+  const next = { ...config, ...value }
+  if (JSON.stringify(next) === JSON.stringify(config)) return
+  if (next.wheelAxis !== config.wheelAxis) wheelGesture = createWheelGesture({}, next.wheelAxis)
+  const previous = config
+  config = next
+  if (modeChanged || !eventsAttached) attach(modeChanged)
+  else if (
+    ['fitMode', 'zoomFactor', 'slideGapPx', 'scrollSnap'].some(
+      (key) => previous[key as keyof Config] !== next[key as keyof Config]
+    )
+  )
+    applyPageMode(false)
+  else if (
+    ['colorScheme', 'appThemeBg', 'appThemeKind'].some(
+      (key) => previous[key as keyof Config] !== next[key as keyof Config]
+    )
+  )
+    applyColors()
 })
 ipcRenderer.on('studio:goto', (_event, value: { no: number }) => gotoSlide(value.no))
 ipcRenderer.on('studio:set-jump', (_event, value: { enabled: boolean; trigger: Config['sourceJumpTrigger'] }) => {
@@ -524,6 +744,30 @@ window.addEventListener('DOMContentLoaded', () => {
   currentSlide = routeSlide()
   attach(true)
   ipcRenderer.sendToHost('studio:ready', { no: currentSlide })
+  void refreshRoutes().then(() => {
+    sendSlide(currentSlide)
+    ipcRenderer.sendToHost('studio:bridge-status', { mainWorld: !!routes, routes: routes?.routes.length || 0 })
+  })
 })
 window.addEventListener('popstate', () => setTimeout(() => sendSlide(routeSlide()), 50))
-setInterval(() => { if (config.navMode === 'paged') sendSlide(routeSlide()) }, 500)
+const routeChanged = () => {
+  if (config.navMode === 'paged') void refreshRoutes().then(() => sendSlide(routeSlide()))
+}
+window.addEventListener('hashchange', routeChanged)
+;(window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', routeChanged)
+const routeTimer = setInterval(() => {
+  if (document.visibilityState === 'visible' && config.navMode === 'paged' && routeSlide() !== lastReportedSlide)
+    routeChanged()
+}, 2000)
+window.addEventListener(
+  'pagehide',
+  () => {
+    if (capabilityTimer) clearTimeout(capabilityTimer)
+    clearInterval(routeTimer)
+    observer?.disconnect()
+    mutationObserver?.disconnect()
+    if (mutationTimer) clearTimeout(mutationTimer)
+    if (hoverFrame) cancelAnimationFrame(hoverFrame)
+  },
+  { once: true }
+)

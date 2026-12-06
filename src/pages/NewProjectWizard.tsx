@@ -39,19 +39,19 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
   const cleanMetadata = (value: string): string => value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').slice(0, 200)
 
   useEffect(() => {
-    api.settings.get().then((s) => {
+    void api.settings.get().then((s) => {
       if (s?.projects.defaultWorkspaceDir) setTargetDir(s.projects.defaultWorkspaceDir)
       if (s?.projects.defaultAuthor) {
         setAuthor(s.projects.defaultAuthor)
       }
     })
-    api.scaffold.listTemplates().then((tpls) => {
+    void api.scaffold.listTemplates().then((tpls) => {
       setTemplates(tpls)
       if (tpls.length > 0) setTemplateId(tpls[0].id)
     })
 
     const cleanup = api.scaffold.onLog((text) => {
-      setLogs((prev) => [...prev, text])
+      setLogs((prev) => [...prev, text].slice(-1500))
     })
     return () => cleanup()
   }, [])
@@ -82,7 +82,9 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
         name: name.trim(),
         targetDir: targetDir.trim(),
         templateId: templateId === 'git-collab' ? templateId : customTheme.trim() ? 'default' : templateId,
-        ...(templateId === 'git-collab' ? { collabOwners: collabOwners.map((s) => s.trim()), collabCoordinator: collabCoordinator.trim() } : {}),
+        ...(templateId === 'git-collab'
+          ? { collabOwners: collabOwners.map((s) => s.trim()), collabCoordinator: collabCoordinator.trim() }
+          : {}),
         title: cleanMetadata(title).trim() || name.trim(),
         author: cleanMetadata(author).trim() || 'Slidev Author',
         ...(customTheme.trim() ? { customTheme: customTheme.trim() } : {})
@@ -144,13 +146,15 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
                   step === s.num
                     ? 'bg-blue-600 text-white ring-4 ring-blue-600/20'
                     : step > s.num
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-800 text-slate-500'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-800 text-slate-500'
                 }`}
               >
                 {step > s.num ? '✓' : s.num}
               </div>
-              <span className={`text-xs hidden sm:inline ${step === s.num ? 'text-white font-medium' : 'text-slate-500'}`}>
+              <span
+                className={`text-xs hidden sm:inline ${step === s.num ? 'text-white font-medium' : 'text-slate-500'}`}
+              >
                 {s.label}
               </span>
               {s.num < 3 && <div className="w-6 h-[1px] bg-slate-800" />}
@@ -219,7 +223,9 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
             <div className="space-y-6">
               <div>
                 <h2 className="text-lg font-semibold text-slate-100 mb-1">Bước 2: Chọn phong cách thiết kế (Theme)</h2>
-                <p className="text-xs text-slate-400">App đã bundle sẵn các template tối ưu mà không cần tương tác CLI</p>
+                <p className="text-xs text-slate-400">
+                  App đã bundle sẵn các template tối ưu mà không cần tương tác CLI
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -260,7 +266,9 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
                 ))}
               </div>
 
-              <div className={`rounded-xl border p-4 transition-colors ${customTheme.trim() ? 'border-blue-500/60 bg-blue-600/10' : 'border-slate-800 bg-slate-800/30'}`}>
+              <div
+                className={`rounded-xl border p-4 transition-colors ${customTheme.trim() ? 'border-blue-500/60 bg-blue-600/10' : 'border-slate-800 bg-slate-800/30'}`}
+              >
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
                   Theme tuỳ chỉnh (nâng cao)
                 </label>
@@ -289,7 +297,33 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
               </div>
 
               <div className="space-y-4">
-                {templateId === 'git-collab' && <div className="space-y-3 rounded-xl border border-blue-800 p-4"><p className="text-sm text-blue-300">Phân công bằng tài khoản GitHub</p><label className="block text-xs">Điều phối<input value={collabCoordinator} onChange={(e) => setCollabCoordinator(e.target.value)} placeholder="github-login" className="mt-1 block w-full rounded border border-slate-700 bg-slate-800 px-3 py-2" /></label>{['01-intro', '02-analysis', '03-demo'].map((id, i) => <label key={id} className="block text-xs">{id}<input value={collabOwners[i]} onChange={(e) => setCollabOwners((owners) => owners.map((v, n) => n === i ? e.target.value : v))} placeholder="Tài khoản GitHub người phụ trách" className="mt-1 block w-full rounded border border-slate-700 bg-slate-800 px-3 py-2" /></label>)}</div>}
+                {templateId === 'git-collab' && (
+                  <div className="space-y-3 rounded-xl border border-blue-800 p-4">
+                    <p className="text-sm text-blue-300">Phân công bằng tài khoản GitHub</p>
+                    <label className="block text-xs">
+                      Điều phối
+                      <input
+                        value={collabCoordinator}
+                        onChange={(e) => setCollabCoordinator(e.target.value)}
+                        placeholder="github-login"
+                        className="mt-1 block w-full rounded border border-slate-700 bg-slate-800 px-3 py-2"
+                      />
+                    </label>
+                    {['01-intro', '02-analysis', '03-demo'].map((id, i) => (
+                      <label key={id} className="block text-xs">
+                        {id}
+                        <input
+                          value={collabOwners[i]}
+                          onChange={(e) =>
+                            setCollabOwners((owners) => owners.map((v, n) => (n === i ? e.target.value : v)))
+                          }
+                          placeholder="Tài khoản GitHub người phụ trách"
+                          className="mt-1 block w-full rounded border border-slate-700 bg-slate-800 px-3 py-2"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
                     Tiêu đề bài thuyết trình
@@ -345,6 +379,14 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
             </div>
           )}
 
+          {isCreating && (
+            <button
+              className="mt-3 text-rose-400"
+              onClick={() => void api.scaffold.cancel(targetDir.trim(), name.trim())}
+            >
+              Huỷ tạo dự án
+            </button>
+          )}
           {/* Action buttons */}
           <div className="mt-8 pt-5 border-t border-slate-800 flex items-center justify-between">
             <button

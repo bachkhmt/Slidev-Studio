@@ -1,3 +1,4 @@
+import { ServerSlots } from './serverSlots'
 import { execa, type ExecaChildProcess } from 'execa'
 import treeKill from 'tree-kill'
 import fs from 'fs-extra'
@@ -12,13 +13,14 @@ import { pidRegistry } from './pidRegistry'
 import { projectStore } from './projectStore'
 import { buildEnv } from '../utils/env'
 import { stripAnsi } from '../utils/stripAnsi'
+import { onTextData } from '../utils/textStream'
 import { diag } from '../utils/diag'
 import { resolveSlidevRunner } from '../utils/slidevRunner'
 import { CompileErrorAggregator, type CompileEvent } from './compileErrorParser'
 import { checkThemeInstalled, isEngineCompatible, readTheme, themePackageName } from '../utils/themeResolver'
 import { patchTwoslashFloatingVue } from '../utils/slidevCompatibility'
 
-export type ProcessStatusType = 'idle' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
+export type ProcessStatusType = 'idle' | 'queued' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
 export interface ProcessLogLine {
   text: string
   type: 'stdout' | 'stderr'
@@ -40,6 +42,7 @@ export interface ProcessInstance {
   logs: ProcessLogLine[]
   error?: string
   generation: number
+  trust?: { approved: boolean; ignoreScripts: boolean }
   abortController: AbortController
 }
 
@@ -54,12 +57,12 @@ function waitForChildExit(child: ExecaChildProcess, timeoutMs: number): Promise<
       if (done) return
       done = true
       clearTimeout(timer)
-      child.removeListener('exit', onExit)
+      void child.removeListener('exit', onExit)
       resolve(exited)
     }
     const onExit = () => finish(true)
     const timer = setTimeout(() => finish(false), timeoutMs)
-    child.once('exit', onExit)
+    void child.once('exit', onExit)
   })
 }
 
@@ -75,6 +78,9 @@ function sendTreeSignal(pid: number, signal: NodeJS.Signals): Promise<void> {
 }
 
 export class ProcessManager {
+  private slots = new ServerSlots(() => projectStore.getSettings().server.maxConcurrentServers)
+  private idleTimers = new Map<string, NodeJS.Timeout>()
+  private activeProjectId = ''
   private instances = new Map<string, ProcessInstance>()
   private pendingStarts = new Map<string, { entryFile: string; promise: Promise<StartResult> }>()
   private windows: BrowserWindow[] = []
@@ -84,13 +90,35 @@ export class ProcessManager {
   private logSequence = new Map<string, number>()
   private compileErrors = new Map<string, CompileErrorAggregator>()
   private compileErrorActive = new Set<string>()
-  private pendingTrust = new Map<string, (result: { approved: boolean; ignoreScripts: boolean; choice: 'once' | 'remember' | 'cancel' }) => void>()
+  private pendingTrust = new Map<
+    string,
+    (result: { approved: boolean; ignoreScripts: boolean; choice: 'once' | 'remember' | 'cancel' }) => void
+  >()
 
   public registerWindow(win: BrowserWindow): void {
     if (!this.windows.includes(win)) {
       this.windows.push(win)
-      win.on('closed', () => { this.windows = this.windows.filter((window) => window !== win) })
+      win.on('closed', () => {
+        this.windows = this.windows.filter((window) => window !== win)
+      })
     }
+  }
+
+  public setActiveProject(projectId: string): void {
+    this.activeProjectId = projectId
+    for (const timer of this.idleTimers.values()) clearTimeout(timer)
+    this.idleTimers.clear()
+    const minutes = projectStore.getSettings().server.idleStopMinutes
+    if (!minutes) return
+    for (const [id, instance] of this.instances)
+      if (id !== projectId && instance.status === 'running') {
+        const timer = setTimeout(() => {
+          this.idleTimers.delete(id)
+          if (id !== this.activeProjectId) void this.stop(id, 'background-idle')
+        }, minutes * 60000)
+        timer.unref()
+        this.idleTimers.set(id, timer)
+      }
   }
 
   private send(channel: string, payload: unknown): void {
@@ -111,7 +139,7 @@ export class ProcessManager {
   }
 
   private emitLog(projectId: string, rawText: string, type: 'stdout' | 'stderr' = 'stdout'): void {
-    const text = stripAnsi(rawText).replace(/\r/g, '').trimEnd()
+    const text = stripAnsi(rawText).replace(/([?&]password=)[^\s&#]*/gi, '$1[redacted]').replace(/\r/g, '').trimEnd()
     if (!text.trim()) return
     const instance = this.instances.get(projectId)
     const seq = (this.logSequence.get(projectId) || 0) + 1
@@ -152,14 +180,20 @@ export class ProcessManager {
     }
   }
 
-  private requestInstallTrust(projectId: string, command: string, signal?: AbortSignal): Promise<{ approved: boolean; ignoreScripts: boolean }> {
+  public requestInstallTrust(
+    projectId: string,
+    command: string,
+    signal?: AbortSignal
+  ): Promise<{ approved: boolean; ignoreScripts: boolean }> {
     const project = projectStore.getProject(projectId)
-    if (!project || project.trusted !== false) return Promise.resolve({ approved: true, ignoreScripts: false })
+    if (!project) return Promise.resolve({ approved: false, ignoreScripts: true })
+    if (project.trusted !== false) return Promise.resolve({ approved: true, ignoreScripts: false })
     if (signal?.aborted) return Promise.resolve({ approved: false, ignoreScripts: true })
     const requestId = `${projectId}:${Date.now()}:${Math.random().toString(36).slice(2)}`
     return new Promise((resolve) => {
       const finish = (result: { approved: boolean; ignoreScripts: boolean }) => {
         this.pendingTrust.delete(requestId)
+        this.send('process:trust-cancelled', { requestId })
         clearTimeout(timeout)
         signal?.removeEventListener('abort', onAbort)
         resolve(result)
@@ -178,50 +212,67 @@ export class ProcessManager {
     const resolve = this.pendingTrust.get(requestId)
     if (!resolve) return false
     this.pendingTrust.delete(requestId)
-    const [, projectId] = requestId.split(':')
+    const [projectId] = requestId.split(':')
     if (choice === 'remember' && projectId) projectStore.updateProject(projectId, { trusted: true })
     resolve({ approved: choice !== 'cancel', ignoreScripts, choice })
     return true
   }
 
-  private async runInstall(projectId: string, instance: ProcessInstance, args: string[], description: string, trustCommand: string): Promise<void> {
+  private async runInstall(
+    projectId: string,
+    instance: ProcessInstance,
+    args: string[],
+    description: string,
+    trustCommand: string
+  ): Promise<void> {
     const settings = projectStore.getSettings()
     const project = projectStore.getProject(projectId)
     let ignoreScripts = false
     if (project?.trusted === false) {
-      const trust = await this.requestInstallTrust(projectId, trustCommand, instance.abortController.signal)
+      const trust =
+        instance.trust || (await this.requestInstallTrust(projectId, trustCommand, instance.abortController.signal))
       if (!trust.approved) throw new Error('Đã huỷ cài dependencies vì dự án chưa được xác nhận tin cậy.')
       ignoreScripts = trust.ignoreScripts
     }
     instance.status = 'installing'
     this.emitStatus(instance)
-    await installQueue.run(`${projectId}:install`, async () => {
-      if (instance.abortController.signal.aborted) throw Object.assign(new Error('Đã huỷ tác vụ cài đặt'), { code: 'STOPPED_BY_USER' })
-      const installArgs = [...args, ...(settings.server.registry && !args.includes('--registry') ? ['--registry', settings.server.registry] : []), ...(ignoreScripts ? ['--ignore-scripts'] : [])]
-      const child = execa(settings.server.packageManager, installArgs, {
-        cwd: instance.projectPath,
-        env: this.getEnv(),
-        buffer: false,
-        stdin: 'ignore',
-        reject: false,
-        signal: instance.abortController.signal
-      })
-      instance.installProcess = child
-      instance.pid = child.pid
-      child.once('exit', () => {
-        if (instance.installProcess === child) {
-          instance.installProcess = undefined
-          instance.pid = undefined
-        }
-      })
-      child.stdout?.on('data', (data) => this.emitLog(projectId, data.toString(), 'stdout'))
-      child.stderr?.on('data', (data) => this.emitLog(projectId, data.toString(), 'stderr'))
-      const result = await child
-      instance.installProcess = undefined
-      instance.pid = undefined
-      if (instance.abortController.signal.aborted) throw Object.assign(new Error('Đã huỷ tác vụ cài đặt'), { code: 'STOPPED_BY_USER' })
-      if (result.exitCode !== 0) throw new Error(`${description} thất bại với mã lỗi ${result.exitCode}`)
-    }, instance.abortController.signal)
+    await installQueue.run(
+      `${projectId}:install`,
+      async () => {
+        if (instance.abortController.signal.aborted)
+          throw Object.assign(new Error('Đã huỷ tác vụ cài đặt'), { code: 'STOPPED_BY_USER' })
+        const installArgs = [
+          ...args,
+          ...(settings.server.registry && !args.includes('--registry') ? ['--registry', settings.server.registry] : []),
+          ...(ignoreScripts ? ['--ignore-scripts'] : [])
+        ]
+        const child = execa(settings.server.packageManager, installArgs, {
+          cwd: instance.projectPath,
+          env: this.getEnv(),
+          buffer: false,
+          stdin: 'ignore',
+          reject: false,
+          signal: instance.abortController.signal
+        })
+        instance.installProcess = child
+        instance.pid = child.pid
+        void child.once('exit', () => {
+          if (instance.installProcess === child) {
+            instance.installProcess = undefined
+            instance.pid = undefined
+          }
+        })
+        onTextData(child.stdout, (text) => this.emitLog(projectId, text, 'stdout'))
+        onTextData(child.stderr, (text) => this.emitLog(projectId, text, 'stderr'))
+        const result = await child
+        instance.installProcess = undefined
+        instance.pid = undefined
+        if (instance.abortController.signal.aborted)
+          throw Object.assign(new Error('Đã huỷ tác vụ cài đặt'), { code: 'STOPPED_BY_USER' })
+        if (result.exitCode !== 0) throw new Error(`${description} thất bại với mã lỗi ${result.exitCode}`)
+      },
+      instance.abortController.signal
+    )
     this.emitLog(projectId, `[Slidev Studio] ${description} hoàn tất.`)
   }
 
@@ -244,10 +295,13 @@ export class ProcessManager {
     if (!theme) return
     const resolved = themePackageName(theme)
     let result = checkThemeInstalled(instance.projectPath, resolved)
-    if (!result.ok && result.reason === 'path-missing') throw new Error(`Không tìm thấy theme theo đường dẫn ${resolved.kind === 'path' ? resolved.path : theme}.`)
+    if (!result.ok && result.reason === 'path-missing')
+      throw new Error(`Không tìm thấy theme theo đường dẫn ${resolved.kind === 'path' ? resolved.path : theme}.`)
     if (!result.ok && result.reason === 'missing') {
       if (!projectStore.getSettings().server.autoInstallDeps) {
-        throw new Error(`Theme ${resolved.kind === 'package' ? resolved.name : theme} chưa được cài. Hãy chạy lệnh cài package theme trong thư mục dự án.`)
+        throw new Error(
+          `Theme ${resolved.kind === 'package' ? resolved.name : theme} chưa được cài. Hãy chạy lệnh cài package theme trong thư mục dự án.`
+        )
       }
       const name = resolved.kind === 'package' ? resolved.name : theme
       const manager = projectStore.getSettings().server.packageManager
@@ -260,11 +314,15 @@ export class ProcessManager {
     const cliPath = path.join(instance.projectPath, 'node_modules', '@slidev', 'cli', 'package.json')
     const cliVersion = fs.existsSync(cliPath) ? String((await fs.readJson(cliPath)).version || '') : ''
     if (result.ok && !isEngineCompatible(result.engine, cliVersion)) {
-      throw new Error(`Theme ${resolved.kind === 'package' ? resolved.name : theme}@${result.version || 'unknown'} yêu cầu Slidev ${result.engine}, đang cài CLI ${cliVersion || 'không xác định'}. Hãy nâng @slidev/cli hoặc ghim theme phiên bản cũ hơn.`)
+      throw new Error(
+        `Theme ${resolved.kind === 'package' ? resolved.name : theme}@${result.version || 'unknown'} yêu cầu Slidev ${result.engine}, đang cài CLI ${cliVersion || 'không xác định'}. Hãy nâng @slidev/cli hoặc ghim theme phiên bản cũ hơn.`
+      )
     }
   }
 
-  public getStatus(projectId: string): Omit<ProcessInstance, 'childProcess' | 'installProcess' | 'abortController'> | null {
+  public getStatus(
+    projectId: string
+  ): Omit<ProcessInstance, 'childProcess' | 'installProcess' | 'abortController'> | null {
     const instance = this.instances.get(projectId)
     if (!instance) return null
     const { childProcess: _child, installProcess: _install, abortController: _abort, ...status } = instance
@@ -279,7 +337,12 @@ export class ProcessManager {
     return buildEnv(projectStore.getSettings())
   }
 
-  public start(projectId: string, projectPath: string, entryFile: string, options: { force?: boolean } = {}): Promise<StartResult> {
+  public start(
+    projectId: string,
+    projectPath: string,
+    entryFile: string,
+    options: { force?: boolean } = {}
+  ): Promise<StartResult> {
     const pending = this.pendingStarts.get(projectId)
     if (pending) {
       if (!options.force && pending.entryFile === entryFile) return pending.promise
@@ -295,9 +358,20 @@ export class ProcessManager {
     return promise
   }
 
-  private async startInternal(projectId: string, projectPath: string, entryFile: string, options: { force?: boolean } = {}): Promise<StartResult> {
+  private async startInternal(
+    projectId: string,
+    projectPath: string,
+    entryFile: string,
+    options: { force?: boolean } = {}
+  ): Promise<StartResult> {
     const existing = this.instances.get(projectId)
-    if (!options.force && existing?.status === 'running' && existing.entryFile === entryFile && existing.port && existing.url) {
+    if (
+      !options.force &&
+      existing?.status === 'running' &&
+      existing.entryFile === entryFile &&
+      existing.port &&
+      existing.url
+    ) {
       return { port: existing.port, url: existing.url, lanUrl: existing.lanUrl }
     }
     if (existing) await this.stop(projectId, 'restart-before-start')
@@ -306,7 +380,7 @@ export class ProcessManager {
       projectId,
       projectPath,
       entryFile,
-      status: 'starting',
+      status: 'queued',
       logs: [],
       generation: this.nextGeneration++,
       abortController: new AbortController()
@@ -317,21 +391,49 @@ export class ProcessManager {
     const generation = instance.generation
     this.emitStatus(instance)
     this.emitLog(projectId, `[Slidev Studio] Chuẩn bị khởi chạy slidev cho "${entryFile}"...`)
-    diag('start', { projectId, projectPath, entryFile, generation, caller: new Error().stack?.split('\n').slice(2, 5).join('\n') })
+    diag('start', {
+      projectId,
+      projectPath,
+      entryFile,
+      generation,
+      caller: new Error().stack?.split('\n').slice(2, 5).join('\n')
+    })
 
     const settings = projectStore.getSettings()
     const server = settings.server
     try {
-      const localBin = path.join(projectPath, 'node_modules', '.bin', process.platform === 'win32' ? 'slidev.cmd' : 'slidev')
+      await this.slots.acquire(`${projectId}:${generation}`, instance.abortController.signal)
+      instance.trust = await this.requestInstallTrust(
+        projectId,
+        `Chạy Slidev: ${entryFile} (cài dependencies nếu cần)`,
+        instance.abortController.signal
+      )
+      if (!instance.trust.approved) throw new Error('Đã huỷ chạy dự án chưa tin cậy.')
+      const localBin = path.join(
+        projectPath,
+        'node_modules',
+        '.bin',
+        process.platform === 'win32' ? 'slidev.cmd' : 'slidev'
+      )
       const cliPackage = path.join(projectPath, 'node_modules', '@slidev', 'cli', 'package.json')
       const dependenciesInstalled = fs.existsSync(localBin) || fs.existsSync(cliPackage)
       if (!dependenciesInstalled) {
         if (!server.autoInstallDeps) {
-          throw new Error('Dự án chưa cài Slidev CLI. Bật tự động cài dependencies hoặc chạy package manager install rồi thử lại.')
+          throw new Error(
+            'Dự án chưa cài Slidev CLI. Bật tự động cài dependencies hoặc chạy package manager install rồi thử lại.'
+          )
         }
         const queuedAhead = installQueue.pendingCount()
-        if (queuedAhead) this.emitLog(projectId, `[Slidev Studio] Đang xếp hàng cài dependencies (còn ${queuedAhead} tác vụ phía trước)...`)
-        else this.emitLog(projectId, `[Slidev Studio] Không tìm thấy Slidev trong node_modules. Đang chạy "${server.packageManager} install"...`)
+        if (queuedAhead)
+          this.emitLog(
+            projectId,
+            `[Slidev Studio] Đang xếp hàng cài dependencies (còn ${queuedAhead} tác vụ phía trước)...`
+          )
+        else
+          this.emitLog(
+            projectId,
+            `[Slidev Studio] Không tìm thấy Slidev trong node_modules. Đang chạy "${server.packageManager} install"...`
+          )
         await this.runInstall(projectId, instance, ['install'], 'Cài dependencies', `${server.packageManager} install`)
       }
 
@@ -341,19 +443,23 @@ export class ProcessManager {
       if (twoslashPatch === 'patched') {
         this.emitLog(projectId, '[Slidev Studio] Đã áp dụng bản vá tương thích FloatingVue cho Twoslash.')
       } else if (twoslashPatch === 'unsupported') {
-        this.emitLog(projectId, '[Cảnh báo] Có phiên bản Twoslash không khớp bản vá tương thích FloatingVue của Studio.', 'stderr')
+        this.emitLog(
+          projectId,
+          '[Cảnh báo] Có phiên bản Twoslash không khớp bản vá tương thích FloatingVue của Studio.',
+          'stderr'
+        )
       }
 
       const runner = resolveSlidevRunner(projectPath)
       if (!runner) {
-        throw new Error('Không tìm thấy lệnh Slidev trong node_modules/.bin. Hãy cài lại dependencies của dự án; Studio không tự tải một bản CLI khác.')
+        throw new Error(
+          'Không tìm thấy lệnh Slidev trong node_modules/.bin. Hãy cài lại dependencies của dự án; Studio không tự tải một bản CLI khác.'
+        )
       }
 
       const preferredPort = projectStore.getProject(projectId)?.preferredPort || server.defaultPort
       const remotePassword = server.bindMode === 'lan' ? server.remotePassword || randomBytes(4).toString('hex') : ''
-      if (server.bindMode === 'lan' && !server.remotePassword) {
-        this.emitLog(projectId, `[Slidev Studio] Mật khẩu remote của phiên này: ${remotePassword}`)
-      }
+
       let port = await portAllocator.acquire(preferredPort, server.portScanRange, server.strictPort, projectId)
       let lastError: Error | undefined
 
@@ -365,17 +471,28 @@ export class ProcessManager {
         instance.status = 'starting'
         instance.error = undefined
         this.emitStatus(instance)
-        if (port !== preferredPort) this.emitLog(projectId, `[Cảnh báo] Cổng ưu tiên ${preferredPort} đang bận; dự án dùng cổng ${port}.`, 'stderr')
+        if (port !== preferredPort)
+          this.emitLog(
+            projectId,
+            `[Cảnh báo] Cổng ưu tiên ${preferredPort} đang bận; dự án dùng cổng ${port}.`,
+            'stderr'
+          )
         this.emitLog(projectId, `[Slidev Studio] Đã giữ cổng ${port}. Đang khởi chạy tiến trình Slidev...`)
 
         const args = [
           ...runner.prefixArgs,
-          ...this.splitArgs(server.extraArgs), entryFile, '--port', String(port),
+          ...this.splitArgs(server.extraArgs),
+          entryFile,
+          '--port',
+          String(port),
           ...(server.openExternalBrowser ? ['--open'] : []),
           ...(server.bindMode === 'lan' ? [`--remote=${remotePassword}`, '--bind=0.0.0.0'] : []),
           ...(options.force ? ['--force'] : [])
         ]
-        this.emitLog(projectId, `[Slidev Studio] Thực thi: ${runner.command} ${args.map((arg) => arg.startsWith('--remote=') ? '--remote=••••' : arg).join(' ')}`)
+        this.emitLog(
+          projectId,
+          `[Slidev Studio] Thực thi: ${runner.command} ${args.map((arg) => (arg.startsWith('--remote=') ? '--remote=••••' : arg)).join(' ')}`
+        )
         const child = execa(runner.command, args, {
           cwd: projectPath,
           env: this.getEnv(),
@@ -391,32 +508,51 @@ export class ProcessManager {
         let output = ''
         let stdoutBuffer = ''
         let stderrBuffer = ''
-        const consumeOutput = (type: 'stdout' | 'stderr', data: Buffer | string): void => {
-          const raw = type === 'stdout' ? `${stdoutBuffer}${data.toString()}` : `${stderrBuffer}${data.toString()}`
+        const consumeOutput = (type: 'stdout' | 'stderr', data: string): void => {
+          const raw = type === 'stdout' ? `${stdoutBuffer}${data}` : `${stderrBuffer}${data}`
           const lines = raw.split(/\r?\n/)
           if (type === 'stdout') stdoutBuffer = lines.pop() || ''
           else stderrBuffer = lines.pop() || ''
           for (const rawLine of lines) {
-            const line = stripAnsi(rawLine)
+            const line = stripAnsi(rawLine).replace(/([?&]password=)[^\s&#]*/gi, '$1[redacted]')
             this.emitCompileLine(projectId, line, instance)
             if (!line.trim()) continue
             output = `${output}${line}\n`.slice(-12000)
             this.emitLog(projectId, line, type)
-            if (type === 'stdout' && /hmr update|page reload|hmr invalidate|program reload|server restarted/i.test(line) && generation === instance.generation) instance.error = undefined
+            if (
+              type === 'stdout' &&
+              /hmr update|page reload|hmr invalidate|program reload|server restarted/i.test(line) &&
+              generation === instance.generation
+            )
+              instance.error = undefined
           }
         }
         let exitedResolve!: (result: ExitResult) => void
-        const exited = new Promise<ExitResult>((resolve) => { exitedResolve = resolve })
-        child.stdout?.on('data', (data) => consumeOutput('stdout', data))
-        child.stderr?.on('data', (data) => consumeOutput('stderr', data))
-        child.on('error', (error) => { exitedResolve({ code: 1, signal: null }); lastError = error })
-        child.once('exit', (code, signal) => {
+        const exited = new Promise<ExitResult>((resolve) => {
+          exitedResolve = resolve
+        })
+        onTextData(child.stdout, (text) => consumeOutput('stdout', text))
+        onTextData(child.stderr, (text) => consumeOutput('stderr', text))
+        void child.on('error', (error) => {
+          exitedResolve({ code: 1, signal: null })
+          lastError = error
+        })
+        void child.once('exit', (code, signal) => {
           if (stdoutBuffer.trim()) consumeOutput('stdout', '\n')
           if (stderrBuffer.trim()) consumeOutput('stderr', '\n')
           const aggregator = this.compileErrors.get(projectId)
           if (aggregator) this.emitCompileEvents(projectId, aggregator.flush(), instance)
           exitedResolve({ code, signal })
-          diag('child-exit', { projectId, pid: childPid, ppid: process.pid, pgid: server.keepServersOnQuit ? childPid : null, port, code, signal, generation })
+          diag('child-exit', {
+            projectId,
+            pid: childPid,
+            ppid: process.pid,
+            pgid: server.keepServersOnQuit ? childPid : null,
+            port,
+            code,
+            signal,
+            generation
+          })
           if (childPid) pidRegistry.remove(childPid)
           if (instance.childProcess === child) {
             instance.childProcess = undefined
@@ -429,21 +565,32 @@ export class ProcessManager {
           const isCurrent = this.instances.get(projectId)?.generation === generation
           if (!isCurrent || instance.abortController.signal.aborted) return
           if (instance.status === 'running') {
+            this.slots.release(`${projectId}:${generation}`)
             instance.status = code === 0 ? 'stopped' : 'error'
             instance.error = code === 0 ? undefined : `Tiến trình kết thúc với mã lỗi ${code} (${signal})`
             this.emitStatus(instance)
           }
-          if (instance.status !== 'starting') this.emitLog(projectId, `[Slidev Studio] Tiến trình đã dừng (code: ${code}, signal: ${signal})`)
+          if (instance.status !== 'starting')
+            this.emitLog(projectId, `[Slidev Studio] Tiến trình đã dừng (code: ${code}, signal: ${signal})`)
         })
         if (childPid) {
-          pidRegistry.add({ pid: childPid, projectId, port, appPid: process.pid, startedAt: new Date().toISOString(), cmdHint: runner.command })
+          pidRegistry.add({
+            pid: childPid,
+            projectId,
+            port,
+            appPid: process.pid,
+            startedAt: new Date().toISOString(),
+            cmdHint: runner.command
+          })
         }
 
         try {
           await Promise.race([
             waitForReady(port, { signal: instance.abortController.signal, timeoutMs: server.startupTimeoutMs }),
             exited.then(({ code, signal }) => {
-              const error = new Error(`Slidev đã thoát trước khi sẵn sàng (code: ${code}, signal: ${signal}). ${output.slice(-1500)}`)
+              const error = new Error(
+                `Slidev đã thoát trước khi sẵn sàng (code: ${code}, signal: ${signal}). ${output.slice(-1500)}`
+              )
               Object.assign(error, { code: 'PROCESS_EXITED' })
               throw error
             })
@@ -451,18 +598,24 @@ export class ProcessManager {
           if (generation !== instance.generation || instance.abortController.signal.aborted) {
             throw Object.assign(new Error('Đã huỷ khởi chạy Slidev'), { code: 'STOPPED_BY_USER' })
           }
-          instance.url = `http://localhost:${port}`
+          const previewOrigin = `http://localhost:${port}`
+          instance.url = remotePassword ? `${previewOrigin}/?password=${encodeURIComponent(remotePassword)}` : previewOrigin
           instance.lanUrl = server.bindMode === 'lan' ? `http://${this.getLanHost()}:${port}` : undefined
           instance.status = 'running'
           instance.error = undefined
           this.emitStatus(instance)
-          this.emitLog(projectId, `[Slidev Studio] Máy chủ đã sẵn sàng tại ${instance.url}`)
+          this.setActiveProject(this.activeProjectId)
+          this.emitLog(projectId, `[Slidev Studio] Máy chủ đã sẵn sàng tại ${previewOrigin}`)
           return { port, url: instance.url, lanUrl: instance.lanUrl }
         } catch (error) {
           lastError = error as Error
           const portInUse = /port\s+\d+\s+is already in use/i.test(output)
           if (portInUse && !server.strictPort && attempt < 2 && !instance.abortController.signal.aborted) {
-            this.emitLog(projectId, `[Slidev Studio] Cổng ${port} vừa bị tiến trình khác chiếm. Đang thử cổng kế tiếp...`, 'stderr')
+            this.emitLog(
+              projectId,
+              `[Slidev Studio] Cổng ${port} vừa bị tiến trình khác chiếm. Đang thử cổng kế tiếp...`,
+              'stderr'
+            )
             if (childPid) await sendTreeSignal(childPid, 'SIGTERM')
             await waitForChildExit(child, 3000)
             portAllocator.release(port, projectId)
@@ -509,6 +662,7 @@ export class ProcessManager {
         }
         this.emitStatus(instance)
       }
+      this.slots.release(`${projectId}:${generation}`)
       throw err
     }
   }
@@ -517,7 +671,15 @@ export class ProcessManager {
     const instance = this.instances.get(projectId)
     if (!instance) return true
     const pid = instance.pid
-    diag('stop', { projectId, pid, ppid: process.pid, pgid: pid && projectStore.getSettings().server.keepServersOnQuit ? pid : null, port: instance.port, reason, caller: new Error().stack?.split('\n').slice(2, 6).join('\n') })
+    diag('stop', {
+      projectId,
+      pid,
+      ppid: process.pid,
+      pgid: pid && projectStore.getSettings().server.keepServersOnQuit ? pid : null,
+      port: instance.port,
+      reason,
+      caller: new Error().stack?.split('\n').slice(2, 6).join('\n')
+    })
     instance.status = 'stopped'
     instance.error = undefined
     const compileAggregator = this.compileErrors.get(projectId)
@@ -555,6 +717,10 @@ export class ProcessManager {
     instance.lanUrl = undefined
     instance.status = 'stopped'
     this.emitStatus(instance)
+    this.slots.release(`${projectId}:${instance.generation}`)
+    const idleTimer = this.idleTimers.get(projectId)
+    if (idleTimer) clearTimeout(idleTimer)
+    this.idleTimers.delete(projectId)
     this.emitLog(projectId, '[Slidev Studio] Đã dừng tiến trình an toàn.')
     this.flushLogs(projectId)
     return true
@@ -574,7 +740,12 @@ export class ProcessManager {
 
   private splitArgs(input: string): string[] {
     const matches = input.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []
-    return matches.map((value) => value.replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, (_match, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted))
+    return matches.map((value) =>
+      value.replace(
+        /^(?:"([\s\S]*)"|'([\s\S]*)')$/,
+        (_match, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted
+      )
+    )
   }
 
   private getLanHost(): string {
@@ -596,7 +767,11 @@ export class ProcessManager {
     for (const instance of this.instances.values()) {
       instance.abortController.abort()
       if (instance.pid) {
-        try { process.kill(instance.pid, 'SIGKILL') } catch { /* Best-effort on process exit. */ }
+        try {
+          process.kill(instance.pid, 'SIGKILL')
+        } catch {
+          /* Best-effort on process exit. */
+        }
       }
     }
   }

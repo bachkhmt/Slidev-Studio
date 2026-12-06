@@ -50,6 +50,8 @@ export interface AppSettings {
     }
   }
   server: {
+    maxConcurrentServers: number
+    idleStopMinutes: number
     defaultPort: number
     portScanRange: number
     strictPort: boolean
@@ -127,6 +129,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     }
   },
   server: {
+    maxConcurrentServers: 3,
+    idleStopMinutes: 0,
     defaultPort: 3030,
     portScanRange: 300,
     strictPort: false,

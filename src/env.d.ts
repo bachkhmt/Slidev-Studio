@@ -12,6 +12,7 @@ export interface ProjectItem {
   lastOpenedAt: string
   preferredPort?: number
   trusted?: boolean
+  missing?: boolean
 }
 
 export interface FileNode {
@@ -31,7 +32,7 @@ export interface TemplateInfo {
 
 export interface ProcessStatus {
   projectId: string
-  status: 'idle' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
+  status: 'idle' | 'queued' | 'installing' | 'starting' | 'running' | 'error' | 'stopped'
   port?: number
   url?: string
   error?: string
@@ -55,9 +56,11 @@ export interface ExportBatchResult {
 export interface ElectronAPI {
   collab: import('../shared/collab').CollaborationAPI
   projects: {
+    unregister: (id: string) => Promise<boolean>
+    relocate: (id: string) => Promise<ProjectItem | null>
     list: () => Promise<ProjectItem[]>
-    addFolder: (folderPath?: string) => Promise<ProjectItem>
-    remove: (id: string) => Promise<boolean>
+    addFolder: () => Promise<ProjectItem>
+    remove: (id: string, trash?: boolean) => Promise<boolean>
     cloneFromGit: (url: string, targetDir: string) => Promise<ProjectItem>
     cloneProject: (id: string, targetDir: string) => Promise<ProjectItem>
     updateProject: (id: string, partial: Partial<ProjectItem>) => Promise<ProjectItem | undefined>
@@ -66,27 +69,68 @@ export interface ElectronAPI {
     selectDirectory: (title?: string) => Promise<string | null>
   }
   process: {
-    start: (projectId: string, projectPath: string, entryFile: string) => Promise<{ port: number; url: string; lanUrl?: string }>
+    setActiveProject: (id: string) => Promise<void>
+    onTrustCancelled: (callback: (request: { requestId: string }) => void) => () => void
+    start: (
+      projectId: string,
+      projectPath: string,
+      entryFile: string
+    ) => Promise<{ port: number; url: string; lanUrl?: string }>
     stop: (projectId: string) => Promise<boolean>
-    restart: (projectId: string, projectPath: string, entryFile: string) => Promise<{ port: number; url: string; lanUrl?: string }>
-    recompile: (projectId: string, projectPath: string, entryFile: string) => Promise<{ port: number; url: string; lanUrl?: string }>
+    restart: (
+      projectId: string,
+      projectPath: string,
+      entryFile: string
+    ) => Promise<{ port: number; url: string; lanUrl?: string }>
+    recompile: (
+      projectId: string,
+      projectPath: string,
+      entryFile: string
+    ) => Promise<{ port: number; url: string; lanUrl?: string }>
     getStatus: (projectId: string) => Promise<ProcessStatus | null>
     getLogs: (projectId: string) => Promise<ProcessLogLine[]>
     onStatusChange: (callback: (data: ProcessStatus) => void) => () => void
     onLog: (callback: (data: { projectId: string; text: string; type: 'stdout' | 'stderr' }) => void) => () => void
     onLogBatch: (callback: (data: { projectId: string; lines: ProcessLogLine[] }) => void) => () => void
-    onCompileError: (callback: (data: { projectId: string; message: string; summary: string; raw: string; file?: string; line?: number; column?: number; slideNo?: number }) => void) => () => void
+    onCompileError: (
+      callback: (data: {
+        projectId: string
+        message: string
+        summary: string
+        raw: string
+        file?: string
+        line?: number
+        column?: number
+        slideNo?: number
+      }) => void
+    ) => () => void
     onCompileOk: (callback: (data: { projectId: string }) => void) => () => void
     onNeedsTrust: (callback: (data: { requestId: string; projectId: string; command: string }) => void) => () => void
-    confirmTrust: (requestId: string, choice: 'once' | 'remember' | 'cancel', ignoreScripts: boolean) => Promise<boolean>
+    confirmTrust: (
+      requestId: string,
+      choice: 'once' | 'remember' | 'cancel',
+      ignoreScripts: boolean
+    ) => Promise<boolean>
   }
   fs: {
+    listDir: (directory: string) => Promise<FileNode[]>
+    watch: (directory: string) => Promise<void>
+    unwatch: () => Promise<void>
+    create: (file: string, directory: boolean) => Promise<void>
+    rename: (file: string, destination: string) => Promise<void>
+    trash: (file: string) => Promise<void>
+    onChanged: (callback: (change: { root: string; path: string }) => void) => () => void
+    readFileSafe: (
+      filePath: string
+    ) => Promise<{ kind: 'text' | 'binary' | 'too-large'; size: number; content?: string }>
+    openExternal: (filePath: string) => Promise<string>
     readFile: (filePath: string) => Promise<string>
     writeFile: (filePath: string, content: string) => Promise<boolean>
     listTree: (rootPath: string) => Promise<FileNode[]>
     showInFolder: (fullPath: string) => Promise<void>
   }
   scaffold: {
+    cancel: (targetDir: string, name: string) => Promise<boolean>
     listTemplates: () => Promise<TemplateInfo[]>
     create: (options: {
       name: string
@@ -101,8 +145,19 @@ export interface ElectronAPI {
     onLog: (callback: (text: string) => void) => () => void
   }
   export: {
-    run: (projectPath: string, entryFile: string, format: ExportFormat, options?: ExportOptions) => Promise<{ success: boolean; outputPath: string }>
-    runBatch: (projectPath: string, entryFiles: string[], format: ExportFormat, options?: ExportOptions) => Promise<ExportBatchResult[]>
+    cancel: (root: string) => Promise<boolean>
+    run: (
+      projectPath: string,
+      entryFile: string,
+      format: ExportFormat,
+      options?: ExportOptions
+    ) => Promise<{ success: boolean; outputPath: string }>
+    runBatch: (
+      projectPath: string,
+      entryFiles: string[],
+      format: ExportFormat,
+      options?: ExportOptions
+    ) => Promise<ExportBatchResult[]>
     checkDeps: (projectPath: string) => Promise<{ ok: boolean }>
     installDeps: (projectPath: string) => Promise<{ success: boolean }>
     onBatchProgress: (callback: (data: { current: number; total: number; file: string }) => void) => () => void
@@ -124,6 +179,7 @@ export interface ElectronAPI {
     onSystemTheme: (callback: (theme: 'light' | 'dark') => void) => () => void
   }
   preview: {
+    registerGuest: (input: { webContentsId: number; url: string }) => Promise<void>
     getPreloadPath: () => Promise<string>
   }
   system: {

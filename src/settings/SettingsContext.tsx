@@ -19,9 +19,10 @@ function mergeSettings(base: AppSettings, patch: DeepPartial<AppSettings>): AppS
   const merge = (left: any, right: any): any => {
     const result = { ...left }
     Object.entries(right || {}).forEach(([key, value]) => {
-      result[key] = value && typeof value === 'object' && !Array.isArray(value) && left[key] && typeof left[key] === 'object'
-        ? merge(left[key], value)
-        : value
+      result[key] =
+        value && typeof value === 'object' && !Array.isArray(value) && left[key] && typeof left[key] === 'object'
+          ? merge(left[key], value)
+          : value
     })
     return result
   }
@@ -31,14 +32,19 @@ function mergeSettings(base: AppSettings, patch: DeepPartial<AppSettings>): AppS
 export const SettingsProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [settings, setSettings] = useState<AppSettings>(() => structuredClone(DEFAULT_SETTINGS))
   const [ready, setReady] = useState(false)
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true)
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true
+  )
   const [previewThemeId, setPreviewThemeId] = useState<string | null>(null)
 
   useEffect(() => {
     let mounted = true
-    api.settings.get().then((loaded) => {
-      if (mounted && loaded) setSettings(loaded)
-    }).finally(() => mounted && setReady(true))
+    void api.settings
+      .get()
+      .then((loaded) => {
+        if (mounted && loaded) setSettings(loaded)
+      })
+      .finally(() => mounted && setReady(true))
     const offSettings = api.settings.onChange(setSettings)
     const offSystem = api.settings.onSystemTheme((theme) => setSystemDark(theme === 'dark'))
     const media = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -52,19 +58,24 @@ export const SettingsProvider: React.FC<React.PropsWithChildren> = ({ children }
     }
   }, [])
 
-  const effectiveThemeId = previewThemeId || (settings.appearance.followSystem
-    ? systemDark ? settings.appearance.themeIdDark : settings.appearance.themeIdLight
-    : settings.appearance.themeId)
+  const effectiveThemeId =
+    previewThemeId ||
+    (settings.appearance.followSystem
+      ? systemDark
+        ? settings.appearance.themeIdDark
+        : settings.appearance.themeIdLight
+      : settings.appearance.themeId)
 
   useEffect(() => {
     const theme = getTheme(effectiveThemeId)
     applyTheme(theme)
     api.system.setZoom(settings.appearance.uiZoom)
-    const font = settings.appearance.uiFontFamily === 'source-sans'
-      ? '"Source Sans 3", ui-sans-serif, system-ui, sans-serif'
-      : settings.appearance.uiFontFamily === 'inter'
-        ? 'Inter, ui-sans-serif, system-ui, sans-serif'
-        : 'ui-sans-serif, system-ui, sans-serif'
+    const font =
+      settings.appearance.uiFontFamily === 'source-sans'
+        ? '"Source Sans 3", ui-sans-serif, system-ui, sans-serif'
+        : settings.appearance.uiFontFamily === 'inter'
+          ? 'Inter, ui-sans-serif, system-ui, sans-serif'
+          : 'ui-sans-serif, system-ui, sans-serif'
     document.documentElement.style.setProperty('--ui-font', font)
   }, [effectiveThemeId, settings.appearance.uiZoom, settings.appearance.uiFontFamily])
 
@@ -77,7 +88,10 @@ export const SettingsProvider: React.FC<React.PropsWithChildren> = ({ children }
     setSettings(updated)
   }, [])
   const previewTheme = useCallback((themeId: string | null) => setPreviewThemeId(themeId), [])
-  const value = useMemo(() => ({ settings, ready, effectiveThemeId, previewTheme, update, reset }), [settings, ready, effectiveThemeId, previewTheme, update, reset])
+  const value = useMemo(
+    () => ({ settings, ready, effectiveThemeId, previewTheme, update, reset }),
+    [settings, ready, effectiveThemeId, previewTheme, update, reset]
+  )
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>
 }
 

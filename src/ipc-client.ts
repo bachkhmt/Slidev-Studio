@@ -8,34 +8,75 @@ const api: ElectronAPI = (window as any).api || {
     account: async () => null,
     logout: async () => {},
     openPr: async () => {},
-    selectSection: async () => { throw new Error('API not available') },
-    saveDraft: async () => { throw new Error('API not available') },
-    sync: async () => { throw new Error('API not available') },
-    submit: async () => { throw new Error('API not available') },
-    previewEntry: async () => { throw new Error('API not available') },
-    resolveConflict: async () => { throw new Error('API not available') },
-    finishMerge: async () => { throw new Error('API not available') },
-    abortMerge: async () => { throw new Error('API not available') },
-    exportMain: async () => { throw new Error('API not available') },
-    beginLogin: async () => { throw new Error('API not available') },
-    pollLogin: async () => { throw new Error('API not available') }
+    selectSection: async () => {
+      throw new Error('API not available')
+    },
+    saveDraft: async () => {
+      throw new Error('API not available')
+    },
+    sync: async () => {
+      throw new Error('API not available')
+    },
+    submit: async () => {
+      throw new Error('API not available')
+    },
+    previewEntry: async () => {
+      throw new Error('API not available')
+    },
+    resolveConflict: async () => {
+      throw new Error('API not available')
+    },
+    finishMerge: async () => {
+      throw new Error('API not available')
+    },
+    abortMerge: async () => {
+      throw new Error('API not available')
+    },
+    exportMain: async () => {
+      throw new Error('API not available')
+    },
+    beginLogin: async () => {
+      throw new Error('API not available')
+    },
+    pollLogin: async () => {
+      throw new Error('API not available')
+    }
   },
   projects: {
+    unregister: async () => false,
+    relocate: async () => null,
     list: async () => [],
-    addFolder: async () => { throw new Error('API not available') },
+    addFolder: async () => {
+      throw new Error('API not available')
+    },
     remove: async () => false,
-    cloneFromGit: async () => { throw new Error('API not available') },
-    cloneProject: async () => { throw new Error('API not available') },
+    cloneFromGit: async () => {
+      throw new Error('API not available')
+    },
+    cloneProject: async () => {
+      throw new Error('API not available')
+    },
     updateProject: async () => undefined,
     getSettings: async () => DEFAULT_SETTINGS,
     updateSettings: async () => DEFAULT_SETTINGS,
     selectDirectory: async () => null
   },
   process: {
-    start: async () => ({ port: DEFAULT_SETTINGS.server.defaultPort, url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}` }),
+    setActiveProject: async () => {},
+    onTrustCancelled: () => () => {},
+    start: async () => ({
+      port: DEFAULT_SETTINGS.server.defaultPort,
+      url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}`
+    }),
     stop: async () => true,
-    restart: async () => ({ port: DEFAULT_SETTINGS.server.defaultPort, url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}` }),
-    recompile: async () => ({ port: DEFAULT_SETTINGS.server.defaultPort, url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}` }),
+    restart: async () => ({
+      port: DEFAULT_SETTINGS.server.defaultPort,
+      url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}`
+    }),
+    recompile: async () => ({
+      port: DEFAULT_SETTINGS.server.defaultPort,
+      url: `http://localhost:${DEFAULT_SETTINGS.server.defaultPort}`
+    }),
     getStatus: async () => null,
     getLogs: async () => [],
     onStatusChange: () => () => {},
@@ -47,17 +88,30 @@ const api: ElectronAPI = (window as any).api || {
     confirmTrust: async () => false
   },
   fs: {
+    listDir: async () => [],
+    watch: async () => {},
+    unwatch: async () => {},
+    create: async () => {},
+    rename: async () => {},
+    trash: async () => {},
+    onChanged: () => () => {},
+    readFileSafe: async () => ({ kind: 'text' as const, size: 0, content: '' }),
+    openExternal: async () => '',
     readFile: async () => '',
     writeFile: async () => true,
     listTree: async () => [],
     showInFolder: async () => {}
   },
   scaffold: {
+    cancel: async () => false,
     listTemplates: async () => [],
-    create: async () => { throw new Error('API not available') },
+    create: async () => {
+      throw new Error('API not available')
+    },
     onLog: () => () => {}
   },
   export: {
+    cancel: async () => false,
     run: async () => ({ success: true, outputPath: '' }),
     runBatch: async () => [],
     checkDeps: async () => ({ ok: true }),
@@ -80,7 +134,7 @@ const api: ElectronAPI = (window as any).api || {
     onChange: () => () => {},
     onSystemTheme: () => () => {}
   },
-  preview: { getPreloadPath: async () => '' },
+  preview: { registerGuest: async () => {}, getPreloadPath: async () => '' },
   system: { setZoom: () => {} }
 }
 

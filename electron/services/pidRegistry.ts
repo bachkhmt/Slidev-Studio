@@ -15,13 +15,30 @@ export interface RunningEntry {
   cmdHint: string
 }
 
-class PidRegistry {
-  private readonly filePath = path.join(os.homedir(), '.slidev-studio', 'running.json')
+export class PidRegistry {
+  constructor(
+    private readonly filePath = path.join(
+      process.env.SLIDEV_STUDIO_CONFIG_DIR || path.join(os.homedir(), '.slidev-studio'),
+      'running.json'
+    )
+  ) {}
 
   public list(): RunningEntry[] {
     try {
       const content = fs.readJsonSync(this.filePath)
-      return Array.isArray(content.entries) ? content.entries : []
+      return Array.isArray(content.entries)
+        ? content.entries.filter(
+            (item: RunningEntry) =>
+              item &&
+              Number.isInteger(item.pid) &&
+              item.pid > 0 &&
+              Number.isInteger(item.appPid) &&
+              item.appPid > 0 &&
+              Number.isInteger(item.port) &&
+              item.port >= 1024 &&
+              item.port <= 65535
+          )
+        : []
     } catch {
       return []
     }
@@ -53,22 +70,42 @@ export async function reapOrphans(): Promise<void> {
   const entries = pidRegistry.list()
   for (const entry of entries) {
     let appAlive = true
-    try { process.kill(entry.appPid, 0) } catch (error) { appAlive = (error as NodeJS.ErrnoException).code !== 'ESRCH' }
+    try {
+      process.kill(entry.appPid, 0)
+    } catch (error) {
+      appAlive = (error as NodeJS.ErrnoException).code !== 'ESRCH'
+    }
     if (appAlive) {
-      diag('reap-skipped', { pid: entry.pid, projectId: entry.projectId, appPid: entry.appPid, reason: 'app-still-alive' })
+      diag('reap-skipped', {
+        pid: entry.pid,
+        projectId: entry.projectId,
+        appPid: entry.appPid,
+        reason: 'app-still-alive'
+      })
       continue
     }
 
     let command = ''
     try {
       if (process.platform === 'win32') {
-        const result = await execa('wmic', ['process', 'where', `processid=${entry.pid}`, 'get', 'commandline'], { buffer: true, reject: false })
+        const result = await execa(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${entry.pid}').CommandLine`
+          ],
+          { buffer: true, reject: false }
+        )
         command = result.stdout
       } else {
         const result = await execa('ps', ['-p', String(entry.pid), '-o', 'command='], { buffer: true, reject: false })
         command = result.stdout
       }
-    } catch { /* Process may already be gone. */ }
+    } catch {
+      /* Process may already be gone. */
+    }
 
     const verified = command.toLowerCase().includes('slidev')
     if (verified) {

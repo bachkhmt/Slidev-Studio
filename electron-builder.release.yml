@@ -1,0 +1,10 @@
+extends: ./electron-builder.yml
+mac:
+  identity: ${env.CSC_NAME}
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
+publish:
+  provider: github
+  releaseType: draft

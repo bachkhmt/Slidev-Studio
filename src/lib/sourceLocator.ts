@@ -1,3 +1,4 @@
+import { foldText } from '../../shared/preview/textNormalize'
 import type { SourceClickPayload } from '../../shared/preview-bridge'
 import type { SlideSourceRange } from './slideIndex'
 
@@ -10,16 +11,22 @@ export interface SourceLocation {
 }
 
 function normalizeText(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
+  return foldText(value)
 }
 
-interface NormalizedLine { text: string; columns: number[] }
+interface NormalizedLine {
+  text: string
+  columns: number[]
+}
 
 function normalizeMarkdownLine(input: string): NormalizedLine {
   let start = 0
   let line = input
   const prefix = line.match(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/)
-  if (prefix) { start = prefix[0].length; line = line.slice(start) }
+  if (prefix) {
+    start = prefix[0].length
+    line = line.slice(start)
+  }
   let output = ''
   const columns: number[] = []
   let index = 0
@@ -28,12 +35,18 @@ function normalizeMarkdownLine(input: string): NormalizedLine {
     const link = rest.match(/^!?\[([^\]]*)\]\([^)]*\)/)
     if (link) {
       const labelOffset = link[0].indexOf('[') + 1
-      for (let i = 0; i < link[1].length; i++) { output += link[1][i]; columns.push(start + index + labelOffset + i) }
+      for (let i = 0; i < link[1].length; i++) {
+        output += link[1][i]
+        columns.push(start + index + labelOffset + i)
+      }
       index += link[0].length
       continue
     }
     const html = rest.match(/^<[^>]*>/)
-    if (html) { index += html[0].length; continue }
+    if (html) {
+      index += html[0].length
+      continue
+    }
     if (/^(?:\*\*|__|~~|`|\*|_|\$)/.test(rest)) {
       index += rest.startsWith('**') || rest.startsWith('__') || rest.startsWith('~~') ? 2 : 1
       continue
@@ -53,13 +66,18 @@ function normalizeMarkdownLine(input: string): NormalizedLine {
       }
       continue
     }
-    const transformed = normalizeText(character)
+    // ASCII fast path: for a single non-whitespace ASCII character foldText is
+    // just toLowerCase (NFD, accent stripping and đ folding cannot apply).
+    const transformed = character.charCodeAt(0) < 0x80 ? character.toLowerCase() : normalizeText(character)
     for (let index = 0; index < transformed.length; index++) {
       normalized += transformed[index]
       mapped.push(columns[sourceIndex] ?? 0)
     }
   }
-  if (normalized.endsWith(' ')) { normalized = normalized.slice(0, -1); mapped.pop() }
+  if (normalized.endsWith(' ')) {
+    normalized = normalized.slice(0, -1)
+    mapped.pop()
+  }
   return { text: normalized, columns: mapped }
 }
 
@@ -78,17 +96,33 @@ function fenceLocations(lines: string[]): Array<{ open: number; close: number }>
   return result
 }
 
-function fuzzyScore(context: string, line: string, clicked: string): number {
-  const contextTokens = new Set(normalizeText(context).split(/[^a-z0-9]+/).filter((token) => token.length > 2))
-  const lineTokens = new Set(normalizeText(line).split(/[^a-z0-9]+/).filter((token) => token.length > 2))
-  const union = new Set([...contextTokens, ...lineTokens])
-  const intersection = [...contextTokens].filter((token) => lineTokens.has(token)).length
-  const jaccard = union.size ? intersection / union.size : 0
-  const phrase = normalizeText(clicked)
-  return jaccard + (phrase && normalizeText(line).includes(phrase) ? 0.6 : 0)
+function scoreTokens(normalized: string): Set<string> {
+  return new Set(normalized.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 2))
 }
 
-export function locateSource(payload: SourceClickPayload, slide: SlideSourceRange | undefined, markdown: string, fallbackFile: string): SourceLocation {
+// Builds a line scorer for one click: the context tokens and the clicked phrase
+// are normalized once instead of once per scored line.
+function fuzzyScorer(context: string, clicked: string): (line: string) => number {
+  const contextTokens = scoreTokens(normalizeText(context))
+  const phrase = normalizeText(clicked)
+  return (line) => {
+    const normalizedLine = normalizeText(line)
+    const lineTokens = scoreTokens(normalizedLine)
+    const union = new Set([...contextTokens, ...lineTokens])
+    const intersection = [...contextTokens].filter((token) => lineTokens.has(token)).length
+    const jaccard = union.size ? intersection / union.size : 0
+    return jaccard + (phrase && normalizedLine.includes(phrase) ? 0.6 : 0)
+  }
+}
+
+const HIDDEN_BLOCK_END: Record<string, RegExp> = { script: /<\/script\s*>/i, style: /<\/style\s*>/i }
+
+export function locateSource(
+  payload: SourceClickPayload,
+  slide: SlideSourceRange | undefined,
+  markdown: string,
+  fallbackFile: string
+): SourceLocation {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   const file = slide?.file || fallbackFile
   const first = Math.max(1, slide?.contentStartLine || slide?.startLine || payload.slideMeta?.start || 1)
@@ -97,37 +131,119 @@ export function locateSource(payload: SourceClickPayload, slide: SlideSourceRang
   const to = Math.max(from, last)
   const clicked = normalizeText(payload.clickedText || '')
 
-  if (payload.kind === 'code' && payload.codeLine !== undefined) {
-    const fences = fenceLocations(lines.slice(from, to))
-    const block = fences[payload.codeBlockIndex || 0]
+  const scoreLine = fuzzyScorer(payload.context || '', payload.clickedText || '')
+
+  // `hidden` is only read inside [from, to), so the scan stops at `to`. It must
+  // still start at line 0 because a block opened earlier carries over.
+  const hidden = new Set<number>()
+  let hiddenBlock: string | null = null
+  const scanEnd = Math.min(to, lines.length)
+  for (let index = 0; index < scanEnd; index++) {
+    const line = lines[index]
+    const opening = line.match(/<(script|style)\b|<!--/i)
+    if (!hiddenBlock && opening) hiddenBlock = opening[1]?.toLowerCase() || 'comment'
+    if (hiddenBlock) {
+      hidden.add(index)
+      if (hiddenBlock === 'comment' ? line.includes('-->') : HIDDEN_BLOCK_END[hiddenBlock].test(line))
+        hiddenBlock = null
+    }
+  }
+  if (payload.kind === 'code') {
+    const fences = fenceLocations(lines.slice(from, to)).filter((f) => !hidden.has(from + f.open))
+    const language = (f: { open: number }) => lines[from + f.open].replace(/^\s*[`~]+\s*/, '').split(/\s/)[0]
+    const contentCache = new Map<number, string[]>()
+    const content = (f: { open: number; close: number }) => {
+      let folded = contentCache.get(f.open)
+      if (!folded) {
+        folded = lines.slice(from + f.open + 1, from + f.close).map(foldText)
+        contentCache.set(f.open, folded)
+      }
+      return folded
+    }
+    const codeLineFolded = payload.codeLineText ? foldText(payload.codeLineText) : ''
+    let block = fences.find(
+      (f) =>
+        (!payload.codeLang || language(f) === payload.codeLang) &&
+        !!payload.codeLineText &&
+        content(f).includes(codeLineFolded)
+    )
+    if (!block && payload.codeText)
+      block = fences.find(
+        (f) =>
+          (!payload.codeLang || language(f) === payload.codeLang) &&
+          foldText(lines.slice(from + f.open + 1, from + f.close).join('\n')).startsWith(foldText(payload.codeText!))
+      )
+    const byContent = !!block
+    block ||= fences.filter((f) => !/^(mermaid|plantuml|.*monaco|.*magic-move)/i.test(language(f)))[
+      payload.codeBlockIndex || 0
+    ]
     if (block) {
-      const line = Math.min(last, first + block.open + 1 + payload.codeLine)
-      return { file, line, column: 1, length: 0, confidence: 'exact' }
+      const firstLine = from + block.open + 1
+      const lastLine = from + block.close - 1
+      let target = Math.min(lastLine, firstLine + (payload.codeLine || 0))
+      let matchedLine = false
+      if (payload.codeLineText) {
+        const candidates = content(block)
+          .map((text, i) => ({ text, i }))
+          .filter((v) => v.text === codeLineFolded)
+        candidates.sort((a, b) => Math.abs(a.i - (payload.codeLine || 0)) - Math.abs(b.i - (payload.codeLine || 0)))
+        if (candidates.length) {
+          target = firstLine + candidates[0].i
+          matchedLine = true
+        }
+      }
+      return {
+        file,
+        line: target + 1,
+        column: 1,
+        length: 0,
+        confidence:
+          (byContent && matchedLine) ||
+          (payload.codeLine !== undefined && !!clicked && foldText(lines[target] || '').includes(clicked))
+            ? 'exact'
+            : 'fuzzy'
+      }
     }
   }
 
   if (clicked) {
     const matches: SourceLocation[] = []
     for (let lineNo = from; lineNo < to; lineNo++) {
+      if (hidden.has(lineNo)) continue
       const normalized = normalizeMarkdownLine(lines[lineNo])
       let cursor = 0
       while ((cursor = normalized.text.indexOf(clicked, cursor)) !== -1) {
-        matches.push({ file, line: lineNo + 1, column: (normalized.columns[cursor] ?? 0) + 1, length: payload.clickedText.length, confidence: 'exact' })
+        matches.push({
+          file,
+          line: lineNo + 1,
+          column: (normalized.columns[cursor] ?? 0) + 1,
+          length: payload.clickedText.length,
+          confidence: 'exact'
+        })
         cursor += Math.max(1, clicked.length)
       }
     }
-    if (matches.length) return matches[Math.min(payload.occurrenceIndex || 0, matches.length - 1)]
+    if (matches.length) {
+      const scores = matches.map((match) => scoreLine(lines[match.line - 1]))
+      const bestIndex = scores.indexOf(Math.max(...scores))
+      const requested = payload.occurrenceIndex || 0
+      if (requested >= matches.length || (scores[bestIndex] >= 0.3 && scores[requested] < scores[bestIndex] * 0.5))
+        return { ...matches[bestIndex], confidence: 'fuzzy' }
+      return matches[requested]
+    }
   }
 
   let best: { line: number; score: number; column: number } | null = null
   for (let lineNo = from; lineNo < to; lineNo++) {
-    const score = fuzzyScore(payload.context || '', lines[lineNo], payload.clickedText || '')
+    if (hidden.has(lineNo)) continue
+    const score = scoreLine(lines[lineNo])
     if (!best || score > best.score) {
       const plain = normalizeMarkdownLine(lines[lineNo]).text
       const phraseIndex = clicked ? plain.indexOf(clicked) : -1
       best = { line: lineNo + 1, score, column: phraseIndex >= 0 ? phraseIndex + 1 : 1 }
     }
   }
-  if (best && best.score >= 0.2) return { file, line: best.line, column: best.column, length: payload.clickedText.length, confidence: 'fuzzy' }
+  if (best && best.score >= 0.2)
+    return { file, line: best.line, column: best.column, length: payload.clickedText.length, confidence: 'fuzzy' }
   return { file, line: Math.min(first, lines.length), column: 1, length: 0, confidence: 'slide' }
 }
