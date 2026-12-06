@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -258,7 +258,7 @@ describe('MCP read tools over the SDK', () => {
     expect(await readFile(file, 'utf8')).toBe(
       before.replace('layout: center', 'layout: cover').replace('# Two', '# New Two')
     )
-    expect(externalWrite).toHaveBeenCalledWith(file)
+    expect(externalWrite).toHaveBeenCalledWith(await realpath(file))
     expect(await call('wait_for_compile', { sinceSeq: 11 })).toMatchObject({ value: { type: 'ok', seq: 12 } })
   })
 
