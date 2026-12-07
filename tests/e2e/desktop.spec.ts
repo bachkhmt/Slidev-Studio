@@ -66,6 +66,18 @@ test('preview renders three navigation modes and restores its slide after restar
     await expect.poll(() => guestValue(f, "document.querySelector('main')?.style.overflowY")).toBe('auto')
     await f.page.getByTitle('Cuộn ngang', { exact: true }).click()
     await expect.poll(() => guestValue(f, "document.querySelector('main')?.style.overflowX")).toBe('auto')
+    await f.page.locator('webview').hover()
+    await f.page.keyboard.down('Control')
+    try {
+      await f.page.mouse.wheel(0, -100)
+    } finally {
+      await f.page.keyboard.up('Control')
+    }
+    await expect(f.page.getByText('110%', { exact: true })).toBeVisible()
+    await expect.poll(() => guestValue(f, 'location.pathname')).toBe('/overview')
+    await expect
+      .poll(() => guestValue(f, 'document.querySelector("[data-studio-applied-zoom]")?.dataset.studioAppliedZoom'))
+      .toBe('1.1')
     await f.page.getByTitle('Theo trang', { exact: true }).click()
     await expect.poll(() => guestValue(f, 'location.pathname')).toMatch(/^\/\d+$/)
   } finally {

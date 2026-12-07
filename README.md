@@ -1,6 +1,6 @@
 # Slidev Studio
 
-Slidev Studio là ứng dụng desktop để tạo, quản lý và chỉnh sửa bài thuyết trình Slidev. Ứng dụng tích hợp Monaco Editor, xem trước theo thời gian thực và xuất slide, đồng thời hỗ trợ soạn báo cáo Markdown A4 và cộng tác qua GitHub.
+Slidev Studio là ứng dụng desktop để tạo, quản lý và chỉnh sửa bài thuyết trình Slidev. Ứng dụng tích hợp Monaco Editor, xem trước theo thời gian thực và xuất slide, đồng thời hỗ trợ soạn báo cáo Markdown và LaTeX khổ A4, cùng tính năng cộng tác qua GitHub.
 
 [GitHub Releases](https://github.com/bachkhmt/Slidev-Studio/releases)
 
@@ -19,7 +19,41 @@ Chọn **Tạo dự án mới → Báo cáo Markdown → Báo cáo Assignment B�
 
 Dùng **Lưu & cập nhật PDF** để tạo bản xem trước hoặc bật **Tự cập nhật khi lưu**. Studio tự dàn trang A4, tạo bìa, mục lục, danh sách hình và bảng, rồi đánh số trang. Khi có lỗi ở YAML hoặc tệp ảnh, workspace báo lỗi và giữ bản PDF thành công gần nhất. Chọn **Xuất PDF** để lưu bản hoàn chỉnh.
 
-Bản đóng gói xuất PDF Markdown bằng Electron. Dự án LaTeX có sẵn (`.tex`) vẫn mở được và dùng Tectonic để biên dịch. [Cú pháp và mẫu Markdown](electron/templates/dl-assignment-markdown/README.md) · [Mẫu LaTeX](electron/templates/dl-assignment-report/README.md)
+Bản đóng gói xuất PDF Markdown bằng Electron. [Cú pháp và mẫu Markdown](electron/templates/dl-assignment-markdown/README.md)
+
+Trong bản xem trước slide và PDF, giữ `Ctrl` rồi cuộn chuột để thu phóng. Có ba chế độ xem gồm **Theo trang**, **Cuộn dọc** và **Cuộn ngang**.
+
+## Báo cáo LaTeX / PDF
+
+### Tạo báo cáo LaTeX mới
+
+1. Chọn **Tạo dự án mới → Báo cáo LaTeX**, nhập tên thư mục và nơi lưu dự án.
+2. Chọn mẫu **Báo cáo LaTeX A4**, nhập tiêu đề và tác giả, rồi bấm **Tạo dự án & Mở ngay**.
+3. Sửa `main.tex` để cập nhật bìa, gói LaTeX và các phần được đưa vào báo cáo. Nội dung mẫu nằm trong `1-Sample Section.tex`, hình mẫu nằm trong `image/`.
+4. Bấm **Lưu & biên dịch** để tạo bản xem trước từ nguồn hiện tại. Preview ban đầu là PDF đi kèm mẫu.
+
+### Mở dự án LaTeX có sẵn
+
+1. Giữ các tệp `.tex`, lớp `.cls`, gói `.sty`, thư mục hình và tệp tài liệu tham khảo `.bib` theo cấu trúc dự án. Các đường dẫn trong `\input`, `\include`, `\includegraphics` và `\bibliography` được tra từ thư mục gốc khi biên dịch.
+2. Chọn **Mở thư mục có sẵn** trên màn hình chính rồi chọn thư mục gốc. Studio tự nhận báo cáo có `main.tex` khai báo `\documentclass` nếu thư mục không có `package.json`.
+3. Nếu tệp chính có tên khác hoặc thư mục có `package.json`, đặt `studio-report.json` ở thư mục gốc và khai báo tệp `.tex` chính. Ví dụ cho `report.tex`.
+
+   ```json
+   {
+     "version": 1,
+     "kind": "latex",
+     "mainFile": "report.tex"
+   }
+   ```
+
+### Cài Tectonic và biên dịch
+
+- Nếu workspace hiện nút **Cài bộ biên dịch**, bấm nút đó để Studio tải và kiểm tra Tectonic. Nếu đã cài Tectonic trên máy, chạy `tectonic --version` để kiểm tra `PATH`, rồi mở lại Studio. Dự án báo cáo dùng Tectonic và không cần chạy `npm install` trong thư mục tài liệu.
+- Lần biên dịch đầu cần Internet nếu thiếu gói hoặc font LaTeX. Studio lưu runtime và cache trong `~/.slidev-studio/`. Những lần sau có thể biên dịch offline khi cache đã đủ.
+- **Lưu & biên dịch** tạo PDF trong `.studio-latex/`. Bật **Biên dịch khi lưu** nếu muốn cập nhật bản xem trước sau mỗi lần lưu. Dùng **Xuất PDF** để biên dịch và chọn nơi lưu file hoàn chỉnh.
+- Khi biên dịch lỗi, mở **Nhật ký biên dịch** để xem tệp, dòng hoặc gói được báo lỗi. Studio giữ bản PDF thành công gần nhất. Tectonic dùng XeTeX và tắt shell escape. Với dự án cũ dùng pdfLaTeX, kiểm tra lại font, dấu tiếng Việt và các gói phụ thuộc trình biên dịch.
+
+[Cấu trúc và cách chỉnh mẫu LaTeX](electron/templates/dl-assignment-report/README.md)
 
 ## Khởi chạy ứng dụng
 

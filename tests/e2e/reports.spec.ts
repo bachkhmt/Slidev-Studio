@@ -5,7 +5,7 @@ import path from 'node:path'
 import { launchFixture } from '../../scripts/desktop-fixture.mjs'
 import { editorKeys } from './helpers'
 
-test('legacy LaTeX report opens, compiles, exports and retains its last good PDF', async () => {
+test('LaTeX report created from the wizard compiles, exports and retains its last good PDF', async () => {
   test.setTimeout(180000)
   const runtime = path.resolve('.cache/report-runtime')
   const binary = path.join(runtime, process.platform === 'win32' ? 'tectonic.exe' : 'tectonic')
@@ -26,19 +26,17 @@ test('legacy LaTeX report opens, compiles, exports and retains its last good PDF
     }
   })
   try {
-    await f.page.evaluate(
-      (targetDir) =>
-        window.api.scaffold.create({
-          name: 'dl-report',
-          targetDir,
-          templateId: 'dl-assignment-report',
-          title: 'Deep Learning Report',
-          author: 'Nguyễn Văn A'
-        }),
-      f.root
-    )
-    await f.page.reload()
-    await f.page.getByRole('heading', { name: 'dl-report', exact: true }).click()
+    await f.page.getByRole('heading', { name: 'Tạo dự án mới', exact: true }).click()
+    await f.page.getByRole('radio', { name: 'Báo cáo LaTeX' }).check()
+    await f.page.locator('input[type="text"]').nth(0).fill('dl-report')
+    await f.page.locator('input[type="text"]').nth(1).fill(f.root)
+    await f.page.getByRole('button', { name: 'Tiếp tục', exact: true }).click()
+    await expect(f.page.getByRole('heading', { name: 'Báo cáo LaTeX A4', exact: true })).toBeVisible()
+    await expect(f.page.getByText('Theme tuỳ chỉnh (nâng cao)', { exact: true })).toHaveCount(0)
+    await f.page.getByRole('button', { name: 'Tiếp tục', exact: true }).click()
+    await f.page.locator('input[type="text"]').nth(0).fill('Deep Learning & MRI')
+    await f.page.locator('input[type="text"]').nth(1).fill('Nguyễn Văn A')
+    await f.page.getByRole('button', { name: 'Tạo dự án & Mở ngay', exact: true }).click()
     await expect(f.page.getByRole('button', { name: 'Lưu & biên dịch', exact: true })).toBeEnabled()
     await expect(f.page.getByText('Trang 1 / 4', { exact: true })).toBeVisible()
     await expect(f.page.getByText(/Bản xem trước của template/)).toBeVisible()
@@ -59,6 +57,10 @@ test('legacy LaTeX report opens, compiles, exports and retains its last good PDF
       window.api.projects.list().then((all) => all.find((item) => item.name === 'dl-report')!)
     )
     expect(project.kind).toBe('latex')
+    expect(project.entryFiles).toEqual(['main.tex'])
+    const source = await fs.readFile(path.join(project.path, 'main.tex'), 'utf8')
+    expect(source).toContain('Deep Learning \\& MRI')
+    expect(source).toContain('Nguyễn Văn A')
     expect(await f.page.evaluate((id) => window.api.process.getStatus(id), project.id)).toBeNull()
     expect(
       await fs.access(path.join(project.path, 'node_modules')).then(

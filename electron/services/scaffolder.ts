@@ -38,9 +38,11 @@ export const BUNDLED_TEMPLATES: TemplateInfo[] = [
     theme: 'Markdown · A4 · PDF'
   },
   {
-    id: 'dl-assignment-report', kind: 'latex', name: 'Báo cáo Assignment Bách Khoa',
-    description: 'Báo cáo A4 LaTeX: bìa Bách Khoa, mục lục, danh sách hình/bảng và section mẫu.',
-    theme: 'LaTeX · A4'
+    id: 'dl-assignment-report',
+    kind: 'latex',
+    name: 'Báo cáo LaTeX A4',
+    description: 'Mẫu có bìa, mục lục, danh sách hình, danh sách bảng và một phần nội dung mẫu.',
+    theme: 'LaTeX · A4 · Tectonic'
   },
   {
     id: 'default',
@@ -159,7 +161,7 @@ export class Scaffolder {
     if (templateId === 'dl-assignment-report' || templateId === 'dl-assignment-markdown') {
       const markdown = templateId === 'dl-assignment-markdown'
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error('Tên thư mục chỉ gồm chữ không dấu, số, dấu chấm, gạch ngang hoặc gạch dưới (tối đa 64 ký tự).')
-      if (options.customTheme) throw new Error('Theme Slidev không áp dụng cho báo cáo LaTeX.')
+      if (options.customTheme) throw new Error('Theme Slidev chỉ áp dụng cho bài thuyết trình.')
       const destination = path.resolve(targetDir, name)
       if (await fs.pathExists(destination)) throw new Error('Thư mục đã tồn tại. Hãy chọn tên khác.')
       const escapeTex = (value: string) => value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').slice(0, 200).replace(/[\\{}$&#_%~^]/g, (char) => ({

@@ -155,9 +155,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* Top Navbar */}
       <header className="app-chrome border-b border-slate-800 bg-slate-900/60 sticky top-0 z-20 backdrop-blur-md px-8 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="p-1 rounded-xl bg-white shadow-lg shadow-blue-500/20">
-            <img src={appLogo} alt="Logo Bách Khoa TP.HCM" className="w-10 h-10 object-contain" />
-          </div>
+          <img
+            src={appLogo}
+            alt="Logo Bách Khoa TP.HCM"
+            width={48}
+            height={48}
+            className="h-12 w-12 shrink-0 object-contain"
+          />
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-bold tracking-tight text-white">Slidev Studio</h1>
@@ -165,7 +169,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 Desktop
               </span>
             </div>
-            <p className="text-xs text-slate-400">Biên tập bài thuyết trình Slidev và báo cáo Markdown với preview PDF</p>
+            <p className="text-xs text-slate-400">Biên tập slide, báo cáo Markdown và báo cáo LaTeX</p>
           </div>
         </div>
 
@@ -195,7 +199,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <h2 className="text-base font-semibold text-white group-hover:text-blue-400 transition-colors">
                 Mở thư mục có sẵn
               </h2>
-                <p className="text-xs text-slate-400 mt-0.5">Mở dự án Slidev hoặc báo cáo Markdown trên máy</p>
+                <p className="text-xs text-slate-400 mt-0.5">Mở dự án Slidev, Markdown hoặc LaTeX trên máy</p>
             </div>
           </button>
 
