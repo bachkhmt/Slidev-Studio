@@ -60,6 +60,7 @@ export interface ElectronAPI {
     status(): Promise<import('../shared/mcp').McpStatus>
     rotateToken(): Promise<void>
     config(): Promise<import('../shared/mcp').McpClientConfig>
+    copyCodexConfig(): Promise<void>
     onChange(callback: (status: import('../shared/mcp').McpStatus) => void): () => void
   }
   documents?: {

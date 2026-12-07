@@ -61,17 +61,21 @@ function McpConnectionSettings() {
   const [config, setConfig] = useState<McpClientConfig>()
   const [message, setMessage] = useState('')
   const [rotating, setRotating] = useState(false)
-  const [recent, setRecent] = useState(false)
+  const lastConnectedAt = status?.running ? status.lastConnectedAt : null
   const lastCallAt = status?.lastCallAt
 
   useEffect(() => {
     const mcp = api.mcp
     if (!mcp) return
     let mounted = true
-    const unsubscribe = mcp.onChange(setStatus)
+    let receivedChange = false
+    const unsubscribe = mcp.onChange((next) => {
+      receivedChange = true
+      setStatus(next)
+    })
     void Promise.all([mcp.status(), mcp.config()]).then(([initial, snippets]) => {
       if (!mounted) return
-      setStatus(initial)
+      if (!receivedChange) setStatus(initial)
       setConfig(snippets)
     }).catch(() => {
       if (mounted) setMessage('Không thể đọc cấu hình MCP.')
@@ -81,14 +85,6 @@ function McpConnectionSettings() {
       unsubscribe()
     }
   }, [])
-
-  useEffect(() => {
-    const remaining = lastCallAt == null ? 0 : lastCallAt + 30_000 - Date.now()
-    setRecent(remaining > 0)
-    if (remaining <= 0) return
-    const timeout = setTimeout(() => setRecent(false), remaining)
-    return () => clearTimeout(timeout)
-  }, [lastCallAt])
 
   async function rotate() {
     if (!api.mcp) return
@@ -115,13 +111,23 @@ function McpConnectionSettings() {
   return (
     <section className="space-y-4 border-t border-slate-800 pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-slate-400">
-          <span className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200">
-            {status?.running
-              ? recent ? 'Agent đang kết nối' : `Đang nghe trên 127.0.0.1:${status.port}`
-              : status?.failed ? 'Không khởi động được MCP' : 'MCP chưa chạy'}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400" role="status">
+          <span
+            className={`rounded border border-slate-700 bg-slate-800 px-2 py-1 ${lastConnectedAt != null ? 'font-medium text-emerald-300' : 'text-slate-200'}`}
+          >
+            {lastConnectedAt != null
+              ? 'Đã kết nối'
+              : status?.running
+                ? 'Đang chờ máy khách MCP kết nối'
+                : status?.failed
+                  ? 'Không khởi động được MCP'
+                  : 'MCP chưa chạy'}
           </span>
-          {lastCallAt != null && <span className="ml-2">Lần gọi gần nhất: {new Date(lastCallAt).toLocaleTimeString()}</span>}
+          {status?.running && <span>127.0.0.1:{status.port}</span>}
+          {lastConnectedAt != null && (
+            <span>Lần kết nối gần nhất lúc {new Date(lastConnectedAt).toLocaleTimeString()}</span>
+          )}
+          {lastCallAt != null && <span>Lần gọi gần nhất: {new Date(lastCallAt).toLocaleTimeString()}</span>}
         </div>
         <button className={`${buttonClass} disabled:opacity-50`} disabled={!status?.running || rotating} onClick={() => void rotate()}>
           <RotateCw size={14} /> Xoay token

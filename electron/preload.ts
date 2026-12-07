@@ -5,6 +5,7 @@ const api = {
     status: () => ipcRenderer.invoke('mcp:status'),
     rotateToken: () => ipcRenderer.invoke('mcp:rotateToken'),
     config: () => ipcRenderer.invoke('mcp:config'),
+    copyCodexConfig: () => ipcRenderer.invoke('mcp:copyCodexConfig'),
     onChange: (callback: (status: import('../shared/mcp').McpStatus) => void) => {
       const listener = (_event: unknown, status: import('../shared/mcp').McpStatus) => callback(status)
       ipcRenderer.on('mcp:changed', listener)

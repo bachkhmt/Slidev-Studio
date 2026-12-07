@@ -12,6 +12,7 @@ import {
   Loader2
 } from 'lucide-react'
 import { ConsoleToggle } from './ConsoleToggle'
+import { McpConnectButton } from './McpConnectButton'
 import api from '../ipc-client'
 import type { OpenTab } from '../pages/ProjectWorkspace'
 import type { CollabStatus } from '../../shared/collab'
@@ -227,6 +228,7 @@ export function WorkspaceToolbar({
             </button>
           )}
 
+          <McpConnectButton />
           <div className="h-4 w-[1px] bg-slate-800 mx-1" />
 
           {/* Export Button */}

@@ -17,6 +17,7 @@ export interface McpHostOptions {
   instanceId: string
   /** Builds a server with its tools registered; called once per request. */
   createServer: () => McpServer
+  onClientConnected?: () => void
   maxConcurrent?: number
   maxBodyBytes?: number
 }
@@ -112,6 +113,7 @@ export function createMcpHost(options: McpHostOptions): McpHost {
         return sendJson(res, 400, rpcError(-32700, 'Parse error'))
       }
       const mcp = options.createServer()
+      mcp.server.oninitialized = options.onClientConnected
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       res.on('close', () => {
         void transport.close().catch(() => {})

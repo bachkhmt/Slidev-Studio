@@ -1,4 +1,4 @@
-import { app, ipcMain, type WebContents } from 'electron'
+import { app, clipboard, ipcMain, type WebContents } from 'electron'
 import path from 'node:path'
 import { buildMcpClientConfig } from '../mcp/clientConfig'
 import type { createMcpController } from '../mcp/controller'
@@ -22,9 +22,8 @@ export function registerMcpIpc(
     trusted(event)
     await controller.rotateToken()
   })
-  ipcMain.handle('mcp:config', (event) => {
-    trusted(event)
-    return buildMcpClientConfig({
+  const clientConfig = () =>
+    buildMcpClientConfig({
       executable: process.execPath,
       shim: app.isPackaged
         ? path.join(process.resourcesPath, 'mcp', 'shim.cjs')
@@ -32,5 +31,12 @@ export function registerMcpIpc(
       configDir: path.resolve(configDir),
       platform: process.platform
     })
+  ipcMain.handle('mcp:config', (event) => {
+    trusted(event)
+    return clientConfig()
+  })
+  ipcMain.handle('mcp:copyCodexConfig', (event) => {
+    trusted(event)
+    return clipboard.writeText(clientConfig().codex)
   })
 }

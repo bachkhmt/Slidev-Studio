@@ -257,7 +257,7 @@ void app.whenReady().then(async () => {
   const configDir = projectStore.getConfigDir()
   const appVersion = app.getVersion()
   mcpController = createMcpController({
-    async start(settings) {
+    async start(settings, onClientConnected) {
       const [{ startMcpRuntime }, { createStudioServer }] = await Promise.all([
         import('./mcp/runtime'),
         import('./mcp/server')
@@ -266,6 +266,7 @@ void app.whenReady().then(async () => {
         settings,
         configDir,
         appVersion,
+        onClientConnected,
         createServer: (context) => createStudioServer(context, appVersion, {
           projectStore: projectService.projectStore,
           processManager: processService.processManager,

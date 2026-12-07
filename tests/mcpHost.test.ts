@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import http from 'node:http'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -173,13 +173,18 @@ describe('MCP host limits (A6b)', () => {
 
 describe('MCP host with the SDK client (stateless)', () => {
   it('lists and calls tools across separate stateless requests', async () => {
-    const { port } = await start()
+    const onClientConnected = vi.fn()
+    const { port } = await start({ onClientConnected })
+    const notification = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    expect((await request(port, { body: notification })).status).toBe(401)
+    expect(onClientConnected).not.toHaveBeenCalled()
     const client = new Client({ name: 'sdk-client', version: '0.0.0' })
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
         requestInit: { headers: auth }
       })
     )
+    expect(onClientConnected).toHaveBeenCalledOnce()
     const tools = await client.listTools()
     expect(tools.tools.map((t) => t.name).sort()).toEqual(['ping', 'slow'])
     const result = await client.callTool({ name: 'ping', arguments: { text: 'hi' } })
