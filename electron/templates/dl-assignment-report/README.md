@@ -1,8 +1,8 @@
-# Báo cáo Assignment Bách Khoa
+# Báo cáo LaTeX A4
 
 Mẫu báo cáo A4 dựa trên `DL_Assignment_Template_minimal.zip` và PDF mẫu do người dùng cung cấp. Giữ bìa hai khung, logo Bách Khoa, mục lục, danh sách hình/bảng, section mẫu, bảng và hình mẫu.
 
-Mẫu này dành cho dự án LaTeX đã có; wizard hiện ưu tiên **Báo cáo Markdown**. Để dùng source LaTeX, sao chép thư mục mẫu và chọn **Mở thư mục có sẵn** trong Slidev Studio. Sửa `main.tex` để điền môn học, mã môn, lớp, giảng viên, tên sinh viên và MSSV. Nội dung mẫu nằm trong `1-Sample Section.tex`.
+Chọn **Tạo dự án mới → Báo cáo LaTeX → Báo cáo LaTeX A4** để tạo dự án. Bạn cũng có thể sao chép thư mục mẫu rồi chọn **Mở thư mục có sẵn** trong Slidev Studio. Sửa bìa trong `main.tex`. Nội dung mẫu nằm trong `1-Sample Section.tex`.
 
 - **Lưu & biên dịch**: lưu nguồn đang sửa và tạo PDF mới.
 - **Biên dịch khi lưu**: tự cập nhật PDF sau khi lưu nội dung trong editor.

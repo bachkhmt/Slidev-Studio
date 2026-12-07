@@ -7,13 +7,11 @@ import {
   Presentation,
   AlertCircle,
   Loader2,
-  GalleryHorizontal,
-  Rows3,
-  PanelsTopLeft,
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
 import type { ProcessStatusType } from '../ipc-client'
+import { PreviewModeControls } from './PreviewModeControls'
 import { useSettings } from '../settings/SettingsContext'
 import { getTheme } from '../themes/registry'
 import {
@@ -85,6 +83,9 @@ export const PreviewPane = React.memo(
       const memory = previewMemory.get(projectId)
       const [currentSlide, setCurrentSlide] = useState({ no: memory?.slide || 1, total: memory?.total || 1 })
       const [zoomFactor, setZoomFactor] = useState(memory?.zoom || 1)
+      const changeZoom = useCallback((direction: -1 | 1) => {
+        setZoomFactor((value) => Math.min(2.5, Math.max(0.5, Math.round((value + direction * 0.1) * 100) / 100)))
+      }, [])
       const [capabilities, setCapabilities] = useState<PreviewCapabilities | null>(null)
       const previousModeRef = useRef(settings.preview.navMode)
       const loadedUrlRef = useRef('')
@@ -179,6 +180,8 @@ export const PreviewPane = React.memo(
           } else if (event.channel === 'studio:source-click') {
             const valid = validateSourceClickPayload(payload)
             if (valid) latestRef.current.onSourceClick?.(valid)
+          } else if (event.channel === 'studio:wheel-zoom' && (payload?.direction === 1 || payload?.direction === -1)) {
+            changeZoom(payload.direction)
           } else if (event.channel === 'studio:wheel-nav' && (payload?.direction === 1 || payload?.direction === -1)) {
             const keyCode = payload.direction > 0 ? 'Right' : 'Left'
             guest.sendInputEvent({ type: 'keyDown', keyCode })
@@ -225,7 +228,7 @@ export const PreviewPane = React.memo(
           assignedUrlRef.current = ''
           sentConfigRef.current = ''
         }
-      }, [guest, sendSettingsToGuest])
+      }, [changeZoom, guest, sendSettingsToGuest])
 
       useEffect(() => {
         const decision = decidePreviewNavigation({
@@ -294,9 +297,6 @@ export const PreviewPane = React.memo(
       const setMode = (mode: typeof settings.preview.navMode) => {
         void update({ preview: { navMode: mode } })
       }
-      const changeZoom = (direction: -1 | 1) => {
-        setZoomFactor((value) => Math.min(2.5, Math.max(0.5, Math.round((value + direction * 0.1) * 100) / 100)))
-      }
       const fitWidthAuto = () => {
         setZoomFactor(1)
         if (settings.preview.fitMode !== 'fit-width') void update({ preview: { fitMode: 'fit-width' } })
@@ -350,32 +350,7 @@ export const PreviewPane = React.memo(
               <span className="whitespace-nowrap font-mono text-[11px] text-slate-300">
                 Slide {currentSlide.no} / {currentSlide.total}
               </span>
-              <div className="ml-1 flex rounded-md border border-slate-700 bg-slate-800/70 p-0.5">
-                <button
-                  onClick={() => setMode('paged')}
-                  title="Theo trang"
-                  aria-pressed={settings.preview.navMode === 'paged'}
-                  className={`rounded p-1 ${settings.preview.navMode === 'paged' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-100'}`}
-                >
-                  <PanelsTopLeft className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => setMode('scroll-vertical')}
-                  title="Cuộn dọc"
-                  aria-pressed={settings.preview.navMode === 'scroll-vertical'}
-                  className={`rounded p-1 ${settings.preview.navMode === 'scroll-vertical' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-100'}`}
-                >
-                  <Rows3 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => setMode('scroll-horizontal')}
-                  title="Cuộn ngang"
-                  aria-pressed={settings.preview.navMode === 'scroll-horizontal'}
-                  className={`rounded p-1 ${settings.preview.navMode === 'scroll-horizontal' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-100'}`}
-                >
-                  <GalleryHorizontal className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <PreviewModeControls mode={settings.preview.navMode} onChange={setMode} />
               {url ? (
                 <a
                   href={url}

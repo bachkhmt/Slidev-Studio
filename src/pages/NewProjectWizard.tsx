@@ -21,9 +21,32 @@ interface NewProjectWizardProps {
   onCreated: (project: ProjectItem) => void
 }
 
+const PROJECT_TYPES = [
+  {
+    kind: 'slidev',
+    label: 'Bài thuyết trình Slidev',
+    description: 'Soạn slide và xem trước trực tiếp',
+    defaultTemplate: 'default'
+  },
+  {
+    kind: 'markdown-report',
+    label: 'Báo cáo Markdown',
+    description: 'Viết Markdown và xuất PDF A4',
+    defaultTemplate: 'dl-assignment-markdown'
+  },
+  {
+    kind: 'latex',
+    label: 'Báo cáo LaTeX',
+    description: 'Soạn file .tex và biên dịch PDF bằng Tectonic',
+    defaultTemplate: 'dl-assignment-report'
+  }
+] as const
+
+type ProjectKind = (typeof PROJECT_TYPES)[number]['kind']
+
 export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, onCreated }) => {
   const [step, setStep] = useState<number>(1)
-  const [projectKind, setProjectKind] = useState<'slidev' | 'markdown-report'>('slidev')
+  const [projectKind, setProjectKind] = useState<ProjectKind>('slidev')
   const [name, setName] = useState<string>('')
   const [targetDir, setTargetDir] = useState<string>('')
   const [templateId, setTemplateId] = useState<string>('default')
@@ -37,6 +60,8 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
   const [isCreating, setIsCreating] = useState<boolean>(false)
   const [logs, setLogs] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const isReport = projectKind !== 'slidev'
+  const reportEntry = projectKind === 'latex' ? 'main.tex' : 'main.md'
   const cleanMetadata = (value: string): string => value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').slice(0, 200)
 
   useEffect(() => {
@@ -46,10 +71,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
         setAuthor(s.projects.defaultAuthor)
       }
     })
-    void api.scaffold.listTemplates().then((tpls) => {
-      setTemplates(tpls)
-      if (tpls.length > 0) setTemplateId(tpls.find((tpl) => !tpl.kind || tpl.kind === 'slidev')?.id || tpls[0].id)
-    })
+    void api.scaffold.listTemplates().then(setTemplates)
 
     const cleanup = api.scaffold.onLog((text) => {
       setLogs((prev) => [...prev, text].slice(-1500))
@@ -83,14 +105,16 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
         name: name.trim(),
         targetDir: targetDir.trim(),
         templateId: templateId === 'git-collab' ? templateId : customTheme.trim() ? 'default' : templateId,
-        ...(templateId === 'git-collab' ? { collabOwners: collabOwners.map((s) => s.trim()), collabCoordinator: collabCoordinator.trim() } : {}),
-        title: cleanMetadata(title).trim() || (projectKind === 'markdown-report' ? '[Report Title: Subtitle]' : name.trim()),
-        author: cleanMetadata(author).trim() || (projectKind === 'markdown-report' ? '[STUDENT NAME 1]' : 'Slidev Author'),
+        ...(templateId === 'git-collab'
+          ? { collabOwners: collabOwners.map((s) => s.trim()), collabCoordinator: collabCoordinator.trim() }
+          : {}),
+        title: cleanMetadata(title).trim() || (isReport ? '[Report Title: Subtitle]' : name.trim()),
+        author: cleanMetadata(author).trim() || (isReport ? '[STUDENT NAME 1]' : 'Slidev Author'),
         ...(customTheme.trim() ? { customTheme: customTheme.trim() } : {})
       })
       onCreated(newProj)
     } catch (err: any) {
-      setError(err.message || 'Lỗi khi tạo dự án Slidev')
+      setError(err.message || 'Lỗi khi tạo dự án')
       setIsCreating(false)
     }
   }
@@ -128,7 +152,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight text-white">Khởi tạo dự án mới</h1>
-            <p className="text-xs text-slate-400">Tạo bài thuyết trình Slidev hoặc báo cáo Markdown có preview PDF</p>
+            <p className="text-xs text-slate-400">Tạo bài thuyết trình Slidev hoặc báo cáo Markdown và LaTeX</p>
           </div>
         </div>
 
@@ -137,7 +161,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
           {[
             { num: 1, label: 'Tên & Vị trí' },
             { num: 2, label: 'Chọn mẫu' },
-            { num: 3, label: projectKind === 'markdown-report' ? 'Thông tin báo cáo' : 'Thông tin Slide' }
+            { num: 3, label: isReport ? 'Thông tin báo cáo' : 'Thông tin Slide' }
           ].map((s) => (
             <div key={s.num} className="flex items-center gap-2">
               <div
@@ -175,16 +199,28 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
 
               <fieldset className="space-y-2">
                 <legend className="mb-2 text-xs font-semibold text-slate-300">Loại dự án</legend>
-                <div className="grid grid-cols-2 gap-3">
-                  {([{ kind: 'slidev', label: 'Bài thuyết trình Slidev', description: 'Markdown và live preview slide' }, { kind: 'markdown-report', label: 'Báo cáo Markdown', description: 'Báo cáo A4 và xem trước PDF' }] as const).map((option) => <label key={option.kind} className={`cursor-pointer rounded-xl border p-4 ${projectKind === option.kind ? 'border-blue-500 bg-blue-600/10' : 'border-slate-700 bg-slate-800/40'}`}>
-                    <input type="radio" name="project-kind" value={option.kind} checked={projectKind === option.kind} onChange={() => {
-                      setProjectKind(option.kind)
-                      setCustomTheme('')
-                      setTemplateId(option.kind === 'markdown-report' ? 'dl-assignment-markdown' : 'default')
-                    }} className="mr-2" />
-                    <span className="text-sm font-medium">{option.label}</span>
-                    <p className="mt-1 text-xs text-slate-400">{option.description}</p>
-                  </label>)}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {PROJECT_TYPES.map((option) => (
+                    <label
+                      key={option.kind}
+                      className={`cursor-pointer rounded-xl border p-4 ${projectKind === option.kind ? 'border-blue-500 bg-blue-600/10' : 'border-slate-700 bg-slate-800/40'}`}
+                    >
+                      <input
+                        type="radio"
+                        name="project-kind"
+                        value={option.kind}
+                        checked={projectKind === option.kind}
+                        onChange={() => {
+                          setProjectKind(option.kind)
+                          setCustomTheme('')
+                          setTemplateId(option.defaultTemplate)
+                        }}
+                        className="mr-2"
+                      />
+                      <span className="text-sm font-medium">{option.label}</span>
+                      <p className="mt-1 text-xs text-slate-400">{option.description}</p>
+                    </label>
+                  ))}
                 </div>
               </fieldset>
 
@@ -236,65 +272,75 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
           {step === 2 && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-semibold text-slate-100 mb-1">{projectKind === 'markdown-report' ? 'Bước 2: Chọn mẫu báo cáo' : 'Bước 2: Chọn phong cách thiết kế (Theme)'}</h2>
-                <p className="text-xs text-slate-400">App đã bundle sẵn các template tối ưu mà không cần tương tác CLI</p>
+                <h2 className="text-lg font-semibold text-slate-100 mb-1">
+                  {isReport ? 'Bước 2: Chọn mẫu báo cáo' : 'Bước 2: Chọn phong cách thiết kế (Theme)'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  App đã bundle sẵn các template tối ưu mà không cần tương tác CLI
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {templates.filter((tpl) => (tpl.kind || 'slidev') === projectKind).map((tpl) => (
-                  <div
-                    key={tpl.id}
-                    onClick={() => {
-                      setTemplateId(tpl.id)
-                      setCustomTheme('')
-                    }}
-                    className={`p-5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                      templateId === tpl.id && !customTheme.trim()
-                        ? 'bg-blue-600/10 border-blue-500 ring-2 ring-blue-500/40 text-slate-100'
-                        : 'bg-slate-800/40 border-slate-800 hover:border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="p-2.5 rounded-lg bg-slate-800 border border-slate-700/80">
-                          {getTemplateIcon(tpl.id)}
+                {templates
+                  .filter((tpl) => (tpl.kind || 'slidev') === projectKind)
+                  .map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      onClick={() => {
+                        setTemplateId(tpl.id)
+                        setCustomTheme('')
+                      }}
+                      className={`p-5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                        templateId === tpl.id && !customTheme.trim()
+                          ? 'bg-blue-600/10 border-blue-500 ring-2 ring-blue-500/40 text-slate-100'
+                          : 'bg-slate-800/40 border-slate-800 hover:border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between mb-3">
+                          <div className="p-2.5 rounded-lg bg-slate-800 border border-slate-700/80">
+                            {getTemplateIcon(tpl.id)}
+                          </div>
+                          {templateId === tpl.id && !customTheme.trim() && (
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-400 bg-blue-500/10 px-2.5 py-0.5 rounded-full border border-blue-500/30">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Đã chọn
+                            </span>
+                          )}
                         </div>
-                        {templateId === tpl.id && !customTheme.trim() && (
-                          <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-400 bg-blue-500/10 px-2.5 py-0.5 rounded-full border border-blue-500/30">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Đã chọn
-                          </span>
-                        )}
+                        <h3 className="font-semibold text-base mb-1">{tpl.name}</h3>
+                        <p className="text-xs text-slate-400 leading-relaxed">{tpl.description}</p>
                       </div>
-                      <h3 className="font-semibold text-base mb-1">{tpl.name}</h3>
-                      <p className="text-xs text-slate-400 leading-relaxed">{tpl.description}</p>
-                    </div>
 
-                    <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>{tpl.kind === 'markdown-report' ? tpl.theme : `Theme: ${tpl.theme}`}</span>
-                      <span className="text-blue-400">{tpl.kind === 'markdown-report' ? 'Bản báo cáo · PDF' : 'Sẵn sàng compile'}</span>
+                      <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500">
+                        <span>{isReport ? tpl.theme : `Theme: ${tpl.theme}`}</span>
+                        <span className="text-blue-400">{isReport ? 'Báo cáo PDF' : 'Sẵn sàng biên dịch'}</span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
               </div>
 
-              {projectKind === 'slidev' && <div className={`rounded-xl border p-4 transition-colors ${customTheme.trim() ? 'border-blue-500/60 bg-blue-600/10' : 'border-slate-800 bg-slate-800/30'}`}>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
-                  Theme tuỳ chỉnh (nâng cao)
-                </label>
-                <input
-                  type="text"
-                  value={customTheme}
-                  onChange={(event) => setCustomTheme(event.target.value)}
-                  placeholder="vd: geist, frankfurt, slidev-theme-penguin"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
-                />
-                <p className="mt-2 text-xs text-slate-500">
-                  {customTheme.trim()
-                    ? `Dự án sẽ dùng Default làm khung và đặt theme: ${customTheme.trim()}`
-                    : 'Nhập tên theme đã phát hành trên npm. Dự án sẽ dùng template Default làm khung.'}
-                </p>
-              </div>}
+              {projectKind === 'slidev' && (
+                <div
+                  className={`rounded-xl border p-4 transition-colors ${customTheme.trim() ? 'border-blue-500/60 bg-blue-600/10' : 'border-slate-800 bg-slate-800/30'}`}
+                >
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                    Theme tuỳ chỉnh (nâng cao)
+                  </label>
+                  <input
+                    type="text"
+                    value={customTheme}
+                    onChange={(event) => setCustomTheme(event.target.value)}
+                    placeholder="vd: geist, frankfurt, slidev-theme-penguin"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
+                  />
+                  <p className="mt-2 text-xs text-slate-500">
+                    {customTheme.trim()
+                      ? `Dự án sẽ dùng Default làm khung và đặt theme: ${customTheme.trim()}`
+                      : 'Nhập tên theme đã phát hành trên npm. Dự án sẽ dùng template Default làm khung.'}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -303,7 +349,11 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
             <div className="space-y-6">
               <div>
                 <h2 className="text-lg font-semibold text-slate-100 mb-1">Bước 3: Tiêu đề & Tác giả</h2>
-                <p className="text-xs text-slate-400">{projectKind === 'markdown-report' ? 'Điền tiêu đề và tác giả vào bìa. Các thông tin môn học, lớp, giảng viên và MSSV có thể sửa trong main.tex.' : 'Thông tin này sẽ được điền tự động vào trang bìa slides.md'}</p>
+                <p className="text-xs text-slate-400">
+                  {isReport
+                    ? `Tiêu đề và tác giả được điền vào bìa. Bạn có thể chỉnh tiếp trong ${reportEntry}.`
+                    : 'Tiêu đề và tác giả được điền vào trang bìa trong slides.md.'}
+                </p>
               </div>
 
               <div className="space-y-4">
@@ -336,7 +386,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
                 )}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    {projectKind === 'markdown-report' ? 'Tiêu đề báo cáo' : 'Tiêu đề bài thuyết trình'}
+                    {isReport ? 'Tiêu đề báo cáo' : 'Tiêu đề bài thuyết trình'}
                   </label>
                   <input
                     type="text"
@@ -377,7 +427,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
             <div className="mt-6 space-y-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-blue-400">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Đang thiết lập dự án và cài đặt dependencies...</span>
+                <span>{isReport ? 'Đang tạo tệp báo cáo…' : 'Đang thiết lập dự án và cài đặt dependencies…'}</span>
               </div>
               <div className="h-40 overflow-y-auto p-3 bg-black/70 border border-slate-800 rounded-xl font-mono text-[11px] text-slate-400 space-y-1">
                 {logs.map((log, idx) => (

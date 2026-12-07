@@ -426,7 +426,12 @@ function triggerPagedNavigation(direction: number): void {
 }
 
 function handleWheel(event: WheelEvent): void {
-  if (!config || event.ctrlKey || event.metaKey) return
+  if (event.ctrlKey) {
+    event.preventDefault()
+    if (event.deltaY) ipcRenderer.sendToHost('studio:wheel-zoom', { direction: -Math.sign(event.deltaY) })
+    return
+  }
+  if (event.metaKey) return
   const sample = {
     t: Date.now(),
     dx: event.deltaX,
