@@ -37,8 +37,9 @@ test('opens the existing MCP settings on the compile toolbar and connects over t
     const { connection, codex } = await page.evaluate(() => window.api.mcp!.config())
     const settings = await page.evaluate(() => window.api.settings.get())
     expect(settings.mcp).toMatchObject({ enabled: true, allowWrite: false })
-    expect(connection.env.ELECTRON_RUN_AS_NODE).toBe('1')
-    expect(connection.command).toBeTruthy()
+    expect(connection.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
+    expect(path.basename(connection.command)).toMatch(/^node(\.exe)?$/i)
+    expect(codex).toContain(`command = ${JSON.stringify(connection.command)}`)
     expect(codex).toContain('[mcp_servers.slidev-studio]')
     await app.evaluate(({ clipboard }) => {
       clipboard.writeText = async (value) => {
