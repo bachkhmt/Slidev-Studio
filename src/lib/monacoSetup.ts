@@ -1,5 +1,9 @@
 import { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
+// The core API has no search: this adds find, replace and their shortcuts (Cmd/Ctrl+F).
+import 'monaco-editor/features/find/register.js'
+// Icon font of the search box; otherwise it only arrives with the first TypeScript or JSON file.
+import 'monaco-editor/features/codicon/register.js'
 import 'monaco-editor/languages/definitions/markdown/register.js'
 import 'monaco-editor/languages/definitions/yaml/register.js'
 import 'monaco-editor/languages/definitions/typescript/register.js'
