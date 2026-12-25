@@ -18,6 +18,7 @@ export interface McpHostOptions {
   /** Builds a server with its tools registered; called once per request. */
   createServer: () => McpServer
   onClientConnected?: () => void
+  onClientIdentified?: (clientName: string) => void
   maxConcurrent?: number
   maxBodyBytes?: number
 }
@@ -39,6 +40,16 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, heade
   res.end(JSON.stringify(body))
 }
 const rpcError = (code: number, message: string) => ({ jsonrpc: '2.0', id: null, error: { code, message } })
+
+function extractInitializeClientName(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const record = body as { method?: unknown; params?: { clientInfo?: { name?: unknown } } }
+  if (record.method !== 'initialize') return null
+  const raw = record.params?.clientInfo?.name
+  if (typeof raw !== 'string') return null
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64)
+  return cleaned || null
+}
 
 class BodyTooLarge extends Error {}
 function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
@@ -112,6 +123,7 @@ export function createMcpHost(options: McpHostOptions): McpHost {
       } catch {
         return sendJson(res, 400, rpcError(-32700, 'Parse error'))
       }
+      const clientName = extractInitializeClientName(body)
       const mcp = options.createServer()
       mcp.server.oninitialized = options.onClientConnected
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
@@ -121,6 +133,7 @@ export function createMcpHost(options: McpHostOptions): McpHost {
       })
       await mcp.connect(transport)
       await transport.handleRequest(req, res, body)
+      if (clientName && res.statusCode === 200) options.onClientIdentified?.(clientName)
     } finally {
       active--
     }

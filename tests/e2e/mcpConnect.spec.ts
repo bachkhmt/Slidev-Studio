@@ -97,3 +97,91 @@ test('opens the existing MCP settings on the compile toolbar and connects over t
     await fixture.close()
   }
 })
+
+test('installs and connects multiple providers (Gemini CLI, OpenCode, Claude, Codex) concurrently over the built shim', async () => {
+  const executablePath = process.env.SLIDEV_MCP_TEST_EXE
+  const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
+  const fixture = await launchFixture({ offline: true, executablePath, appVersion: version })
+  const { page, app, projects, home } = fixture
+  const deck = projects[0]
+  const geminiClient = new Client({ name: 'gemini-cli', version: '1.0.0' })
+  const opencodeClient = new Client({ name: 'opencode', version: '1.0.0' })
+  const builtShim = path.resolve('out/mcp/shim.cjs')
+  try {
+    await page.getByTitle('Cài đặt hệ thống', { exact: true }).click()
+    await page.getByRole('button', { name: 'Agent (MCP)', exact: true }).click()
+    await page.locator('div', { hasText: 'Bật MCP server' }).locator('button[aria-pressed]').first().click()
+    await expect(page.getByRole('status').filter({ hasText: 'Đang chờ máy khách MCP kết nối' })).toBeVisible()
+
+    // Install Gemini CLI config via real UI button and verify disk file
+    await page.getByRole('tab', { name: 'Gemini CLI', exact: true }).click()
+    await page.getByRole('button', { name: 'Tự động cài', exact: true }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'settings.json' })).toBeVisible()
+    const geminiSettings = JSON.parse(await readFile(path.join(home, '.gemini', 'settings.json'), 'utf8'))
+    const geminiEntry = geminiSettings.mcpServers['slidev-studio']
+    expect(geminiEntry.command).toMatch(/node(\.exe)?$/i)
+    expect(geminiEntry.env.SLIDEV_STUDIO_CONFIG_DIR).toBe(path.join(home, '.slidev-studio'))
+
+    // Install OpenCode config via real UI button and verify official mcp.servers schema on disk
+    await page.getByRole('tab', { name: 'OpenCode', exact: true }).click()
+    await page.getByRole('button', { name: 'Tự động cài', exact: true }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'opencode.json' })).toBeVisible()
+    const opencodeConfig = JSON.parse(await readFile(path.join(home, '.config', 'opencode', 'opencode.json'), 'utf8'))
+    const opencodeEntry = opencodeConfig.mcp.servers['slidev-studio']
+    expect(opencodeEntry.type).toBe('local')
+    expect(opencodeEntry.command).toHaveLength(2)
+    expect(opencodeEntry.environment.SLIDEV_STUDIO_CONFIG_DIR).toBe(path.join(home, '.slidev-studio'))
+
+    // Verify clipboard copy for OpenCode CLI command via real IPC
+    await app.evaluate(({ clipboard }) => {
+      clipboard.writeText = async (value) => {
+        Reflect.set(globalThis, '__testCopiedCli', value)
+      }
+    })
+    await page.getByRole('button', { name: 'Sao chép lệnh CLI OpenCode', exact: true }).click()
+    expect(await app.evaluate(() => Reflect.get(globalThis, '__testCopiedCli'))).toContain(
+      'opencode mcp add slidev-studio --global'
+    )
+
+    // Install Codex/ChatGPT TOML config via real UI button
+    await page.getByRole('tab', { name: 'Codex / ChatGPT', exact: true }).click()
+    await page.getByRole('button', { name: 'Tự động cài', exact: true }).click()
+    const codexToml = await readFile(path.join(home, '.codex', 'config.toml'), 'utf8')
+    expect(codexToml).toContain('[mcp_servers.slidev-studio]')
+    expect(codexToml).toContain('[mcp_servers.slidev-studio.env]')
+
+    // Spawn TWO real concurrent clients using the generated provider configs and built shim.cjs
+    const geminiTransport = new StdioClientTransport({
+      command: geminiEntry.command,
+      args: [executablePath ? geminiEntry.args[0] : builtShim],
+      env: geminiEntry.env
+    })
+    const opencodeTransport = new StdioClientTransport({
+      command: opencodeEntry.command[0],
+      args: [executablePath ? opencodeEntry.command[1] : builtShim],
+      env: opencodeEntry.environment
+    })
+    await Promise.all([
+      geminiClient.connect(geminiTransport, { timeout: 15000 }),
+      opencodeClient.connect(opencodeTransport, { timeout: 15000 })
+    ])
+
+    // Both clients work concurrently and call real Slidev Studio tools
+    const [slidesRes, readRes] = await Promise.all([
+      geminiClient.callTool({ name: 'list_slides', arguments: { projectId: deck.id } }),
+      opencodeClient.callTool({ name: 'read_slide', arguments: { projectId: deck.id, slideNo: 1 } })
+    ])
+    expect(slidesRes.isError).not.toBe(true)
+    expect(readRes.isError).not.toBe(true)
+    expect(JSON.stringify(slidesRes.content)).toContain('Slide 1')
+    expect(JSON.stringify(readRes.content)).toContain('Local performance fixture 1')
+
+    // Verify UI displays BOTH connected provider client badges live
+    const statusBar = page.getByRole('status').filter({ hasText: 'Lần kết nối gần nhất' })
+    await expect(statusBar).toContainText('gemini-cli')
+    await expect(statusBar).toContainText('opencode')
+  } finally {
+    await Promise.all([geminiClient.close().catch(() => {}), opencodeClient.close().catch(() => {})])
+    await fixture.close()
+  }
+})

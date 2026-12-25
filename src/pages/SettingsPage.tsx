@@ -23,7 +23,8 @@ import api from '../ipc-client'
 import { useSettings } from '../settings/SettingsContext'
 import { themes } from '../themes/registry'
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsGroup } from '../../shared/settings'
-import type { McpClientConfig, McpStatus } from '../../shared/mcp'
+import type { McpClientConfig, McpProviderConfig, McpProviderId, McpStatus } from '../../shared/mcp'
+import { ipcErrorMessage } from '../lib/ipcError'
 
 type Group = SettingsGroup | 'shortcuts'
 const groups: Array<{ id: Group; title: string; detail: string; icon: React.ReactNode }> = [
@@ -34,7 +35,7 @@ const groups: Array<{ id: Group; title: string; detail: string; icon: React.Reac
   { id: 'export', title: 'Xuất file', detail: 'định dạng, thư mục, tùy chọn', icon: <FileOutput /> },
   { id: 'projects', title: 'Dự án & Template', detail: 'workspace, tác giả, slidev cli, tab', icon: <FolderKanban /> },
   { id: 'system', title: 'Hệ thống', detail: 'node, chẩn đoán, cài đặt json', icon: <Wrench /> },
-  { id: 'mcp', title: 'Agent (MCP)', detail: 'kết nối codex, claude, antigravity', icon: <Bot /> },
+  { id: 'mcp', title: 'Agent (MCP)', detail: 'gemini, chatgpt, codex, claude, opencode, cursor', icon: <Bot /> },
   { id: 'shortcuts', title: 'Phím tắt', detail: 'bảng phím tắt hiện có', icon: <Keyboard /> }
 ]
 const searchTerms: Record<Group, string> = {
@@ -47,7 +48,7 @@ const searchTerms: Record<Group, string> = {
   export: 'định dạng pdf png pptx markdown thư mục xuất dark click nền mở folder',
   projects: 'workspace thư mục tác giả author cli git tab template xác nhận đóng',
   system: 'node git playwright log chẩn đoán config json export import reset phiên bản',
-  mcp: 'mcp agent codex claude antigravity ai kết nối port ghi token',
+  mcp: 'mcp agent codex chatgpt gemini claude opencode cursor windsurf vscode copilot antigravity ai kết nối port ghi token',
   shortcuts: 'phím tắt keyboard cmd ctrl lưu slide trước sau source'
 }
 
@@ -59,10 +60,13 @@ const buttonClass =
 function McpConnectionSettings() {
   const [status, setStatus] = useState<McpStatus>()
   const [config, setConfig] = useState<McpClientConfig>()
+  const [selectedId, setSelectedId] = useState<McpProviderId>('codex')
   const [message, setMessage] = useState('')
   const [rotating, setRotating] = useState(false)
+  const [installingId, setInstallingId] = useState<McpProviderId | null>(null)
   const lastConnectedAt = status?.running ? status.lastConnectedAt : null
   const lastCallAt = status?.lastCallAt
+  const connectedClients = status?.running ? status.connectedClients ?? [] : []
 
   useEffect(() => {
     const mcp = api.mcp
@@ -99,14 +103,47 @@ function McpConnectionSettings() {
     }
   }
 
-  async function copy(value: string) {
+  async function copyProvider(provider: McpProviderConfig, kind: 'snippet' | 'cli' = 'snippet') {
     try {
-      await navigator.clipboard.writeText(value)
-      setMessage('Đã sao chép cấu hình MCP.')
+      if (api.mcp?.copyProviderConfig) {
+        await api.mcp.copyProviderConfig(provider.id, kind)
+      } else {
+        const text = kind === 'cli' ? provider.cliCommand : provider.snippet
+        if (!text) throw new Error('Không có nội dung để sao chép.')
+        await navigator.clipboard.writeText(text)
+      }
+      setMessage(
+        kind === 'cli'
+          ? `Đã sao chép lệnh CLI cho ${provider.label}.`
+          : `Đã sao chép cấu hình ${provider.label}.`
+      )
     } catch {
       setMessage('Không sao chép được. Bạn có thể chọn và sao chép văn bản bên dưới.')
     }
   }
+
+  async function installProvider(provider: McpProviderConfig) {
+    if (!api.mcp?.installProvider) return
+    setInstallingId(provider.id)
+    setMessage('')
+    try {
+      const result = await api.mcp.installProvider(provider.id)
+      if (result.action === 'unchanged') {
+        setMessage(`Cấu hình ${provider.label} đã mới nhất (${result.filePath}).`)
+      } else if (result.action === 'created') {
+        setMessage(`Đã tạo ${result.filePath}. Hãy khởi động lại ${provider.label}.`)
+      } else {
+        setMessage(`Đã cập nhật ${result.filePath} (đã tạo bản sao lưu). Hãy khởi động lại ${provider.label}.`)
+      }
+    } catch (error) {
+      setMessage(ipcErrorMessage(error, `Không tự động cài được cấu hình cho ${provider.label}.`))
+    } finally {
+      setInstallingId(null)
+    }
+  }
+
+  const providers = config?.providers ?? []
+  const activeProvider = providers.find((item) => item.id === selectedId) ?? providers[0]
 
   return (
     <section className="space-y-4 border-t border-slate-800 pt-4">
@@ -128,32 +165,135 @@ function McpConnectionSettings() {
             <span>Lần kết nối gần nhất lúc {new Date(lastConnectedAt).toLocaleTimeString()}</span>
           )}
           {lastCallAt != null && <span>Lần gọi gần nhất: {new Date(lastCallAt).toLocaleTimeString()}</span>}
+          {connectedClients.map((name) => (
+            <span
+              key={name}
+              className="rounded border border-emerald-700/60 bg-emerald-950/40 px-2 py-0.5 font-mono text-[11px] text-emerald-200"
+            >
+              {name}
+            </span>
+          ))}
         </div>
         <button className={`${buttonClass} disabled:opacity-50`} disabled={!status?.running || rotating} onClick={() => void rotate()}>
           <RotateCw size={14} /> Xoay token
         </button>
       </div>
-      {config && (
-        <>
+      {config && activeProvider && (
+        <div className="space-y-3">
           <p className="text-xs text-slate-400">
-            Bật MCP và giữ Slidev Studio đang chạy. Shim stdio tự tìm cổng và token tại thư mục cấu hình của Studio.
+            Bật MCP và giữ Slidev Studio đang chạy. Nhiều provider có thể kết nối đồng thời qua cùng shim STDIO — shim tự tìm cổng và token tại thư mục cấu hình của Studio.
           </p>
-          {([['Claude Code', config.claude], ['Codex (~/.codex/config.toml)', config.codex]] as const).map(([label, value]) => (
-            <div key={label} className="space-y-2">
-              <div className="flex items-center justify-between gap-2 text-sm text-slate-200">
-                <span>{label}</span>
-                <button className={buttonClass} aria-label={`Sao chép cấu hình ${label}`} onClick={() => void copy(value)}>
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Danh sách nhà cung cấp MCP">
+            {providers.map((provider) => {
+              const selected = provider.id === activeProvider.id
+              return (
+                <button
+                  key={provider.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => {
+                    setSelectedId(provider.id)
+                    setMessage('')
+                  }}
+                  className={`rounded-lg border px-3 py-1.5 text-xs transition ${
+                    selected
+                      ? 'border-blue-500 bg-blue-600/20 font-medium text-blue-200'
+                      : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                  }`}
+                >
+                  {provider.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-100">
+                  <span>{activeProvider.label}</span>
+                  <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-300">
+                    {activeProvider.format}
+                  </span>
+                </div>
+                <div className="font-mono text-xs text-slate-400">{activeProvider.targetLabel}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {activeProvider.canInstall && api.mcp?.installProvider && (
+                  <button
+                    type="button"
+                    disabled={installingId !== null}
+                    className="inline-flex items-center gap-2 rounded-lg border border-blue-600/60 bg-blue-600/20 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-600/30 disabled:opacity-50"
+                    onClick={() => void installProvider(activeProvider)}
+                  >
+                    <Download size={14} />
+                    {installingId === activeProvider.id ? 'Đang cài…' : 'Tự động cài'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={buttonClass}
+                  aria-label={`Sao chép cấu hình ${activeProvider.label}`}
+                  onClick={() => void copyProvider(activeProvider, 'snippet')}
+                >
                   Sao chép
                 </button>
               </div>
-              <pre className="overflow-auto whitespace-pre-wrap break-all rounded border border-slate-800 bg-slate-900 p-3 text-xs text-slate-300">
-                {value}
-              </pre>
             </div>
-          ))}
-        </>
+
+            <pre className="overflow-auto whitespace-pre-wrap break-all rounded border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-300">
+              {activeProvider.snippet}
+            </pre>
+
+            {activeProvider.cliCommand && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                  <span>Hoặc cài nhanh bằng lệnh CLI</span>
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    aria-label={`Sao chép lệnh CLI ${activeProvider.label}`}
+                    onClick={() => void copyProvider(activeProvider, 'cli')}
+                  >
+                    <Terminal size={13} /> Sao chép lệnh CLI
+                  </button>
+                </div>
+                <pre className="overflow-auto whitespace-pre-wrap break-all rounded border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-300">
+                  {activeProvider.cliCommand}
+                </pre>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-400">{activeProvider.hint}</p>
+          </div>
+
+          <details className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-xs">
+            <summary className="cursor-pointer select-none text-slate-400 hover:text-slate-200">
+              Thông số STDIO thủ công (dành cho MCP client khác)
+            </summary>
+            <dl className="mt-2 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+              <dt className="text-slate-400">Name</dt>
+              <dd className="font-mono text-slate-200">{config.connection.name}</dd>
+              <dt className="text-slate-400">Transport</dt>
+              <dd className="text-slate-200">STDIO</dd>
+              <dt className="text-slate-400">Command</dt>
+              <dd className="break-all font-mono text-slate-200">{config.connection.command}</dd>
+              <dt className="text-slate-400">Arguments</dt>
+              <dd className="break-all font-mono text-slate-200">{config.connection.args[0]}</dd>
+              <dt className="text-slate-400">Environment</dt>
+              <dd className="space-y-1 break-all font-mono text-slate-200">
+                {Object.entries(config.connection.env).map(([key, value]) => (
+                  <div key={key}>
+                    {key}={value}
+                  </div>
+                ))}
+              </dd>
+            </dl>
+          </details>
+        </div>
       )}
-      {message && <p role="status" className="text-xs text-slate-400">{message}</p>}
+      {message && <p role="status" className="text-xs text-slate-300">{message}</p>}
     </section>
   )
 }
@@ -971,7 +1111,7 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     <>
       {row(
         'Bật MCP server',
-        'Cho agent trên máy này (Codex, Claude Code) đọc deck qua 127.0.0.1.',
+        'Cho agent trên máy này (Gemini CLI, ChatGPT/Codex, Claude, OpenCode, Antigravity, Cursor…) đọc deck qua 127.0.0.1.',
         toggle(settings.mcp.enabled, (value) => update({ mcp: { enabled: value } }))
       )}
       {row(

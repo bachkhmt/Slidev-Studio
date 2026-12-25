@@ -6,6 +6,10 @@ const api = {
     rotateToken: () => ipcRenderer.invoke('mcp:rotateToken'),
     config: () => ipcRenderer.invoke('mcp:config'),
     copyCodexConfig: () => ipcRenderer.invoke('mcp:copyCodexConfig'),
+    copyProviderConfig: (providerId: import('../shared/mcp').McpProviderId, kind: 'snippet' | 'cli' = 'snippet') =>
+      ipcRenderer.invoke('mcp:copyProviderConfig', providerId, kind),
+    installProvider: (providerId: import('../shared/mcp').McpProviderId) =>
+      ipcRenderer.invoke('mcp:installProvider', providerId),
     onChange: (callback: (status: import('../shared/mcp').McpStatus) => void) => {
       const listener = (_event: unknown, status: import('../shared/mcp').McpStatus) => callback(status)
       ipcRenderer.on('mcp:changed', listener)

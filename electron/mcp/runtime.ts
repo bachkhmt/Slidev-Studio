@@ -12,6 +12,7 @@ export interface McpRuntime {
   port: number
   endpoint: PublishedEndpoint
   readonly lastConnectedAt: number | null
+  readonly connectedClients: string[]
   setAllowWrite(allowWrite: boolean): void
   rotateToken(): Promise<void>
   stop(): Promise<void>
@@ -35,12 +36,22 @@ export async function startMcpRuntime(options: {
   // The token is replaced right after publishing; nothing is served before that.
   let host: McpHost | undefined
   let lastConnectedAt: number | null = null
+  const connectedClients = new Set<string>()
   const placeholder = { token: '', instanceId: '' }
   const makeHost = () =>
     createMcpHost({
       token: placeholder.token,
       instanceId: placeholder.instanceId,
       createServer: () => options.createServer(context),
+      onClientIdentified(clientName) {
+        if (connectedClients.has(clientName)) return
+        if (connectedClients.size >= 12) {
+          const oldest = connectedClients.values().next().value
+          if (oldest) connectedClients.delete(oldest)
+        }
+        connectedClients.add(clientName)
+        options.onClientConnected?.()
+      },
       onClientConnected() {
         lastConnectedAt = Date.now()
         options.onClientConnected?.()
@@ -76,6 +87,9 @@ export async function startMcpRuntime(options: {
     },
     get lastConnectedAt() {
       return lastConnectedAt
+    },
+    get connectedClients() {
+      return [...connectedClients]
     },
     setAllowWrite(allowWrite: boolean) {
       context.allowWrite = allowWrite === true

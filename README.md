@@ -36,7 +36,7 @@
 - **Soạn thảo & Xem trước trực tiếp:** Monaco Editor đóng gói ngoại tuyến (có Tìm kiếm & Thay thế, Auto-save Guard), xem trước Slidev qua Vite HMR với 3 chế độ (**Theo trang**, **Cuộn dọc**, **Cuộn ngang**), Presenter mode và **Click-to-Source** (`Alt + Click`).
 - **Đa dự án & Đa tab:** Mở thư mục có sẵn, clone Git hoặc khởi tạo từ **14 bộ mẫu** (10 mẫu Slidev gồm `hcmut-bach`, `git-collab`, `frankfurt-academic`…; 2 mẫu báo cáo Markdown A4 `dl-assignment-markdown`, `BK_style2_md`; 2 mẫu báo cáo LaTeX A4 `dl-assignment-report`, `BK_style2_latex`). Lưu bố cục chia khung theo từng dự án và tự quản lý tiến trình dev server.
 - **Báo cáo học thuật A4:** Xuất PDF A4 từ Markdown (HTML/CSS bằng Electron hoặc Pandoc + Tectonic) và LaTeX (Tectonic/XeTeX, tắt shell escape, hỗ trợ tiếng Việt Unicode), tự giữ bản PDF thành công gần nhất khi có lỗi.
-- **Tích hợp AI Agent (MCP):** Máy chủ MCP cục bộ trên `127.0.0.1` kết nối **Codex** / **Claude Code** qua Node STDIO shim, hỗ trợ đọc slide/lỗi biên dịch và ghi có bảo vệ (tắt ghi mặc định, kiểm tra SHA-256 và không ghi đè bản nháp chưa lưu).
+- **Tích hợp AI Agent (MCP):** Máy chủ MCP cục bộ trên `127.0.0.1` hỗ trợ đa provider (**Gemini CLI**, **Antigravity**, **ChatGPT Desktop / Codex**, **Claude Code / Desktop**, **OpenCode**, **VS Code / Copilot**, **Cursor / Windsurf**) qua Node STDIO shim, có cài tự động 1 chạm và ghi có bảo vệ (tắt ghi mặc định, kiểm tra SHA-256, không ghi đè bản nháp chưa lưu).
 - **Cộng tác GitHub & Xuất bản:** Chia slide theo từng section (`git-collab`) với OAuth Device Flow, Lưu nháp / Đồng bộ / Gửi PR ngay trong app; xuất **PDF**, **PNG**, **PPTX**, **Markdown** và **web tĩnh**.
 
 ---
@@ -83,10 +83,10 @@ npm run start # Mở bản vừa build
    { "version": 1, "kind": "latex", "mainFile": "report.tex" }
    ```
 
-#### Kết nối AI Agent (MCP) cho Codex / Claude Code
-1. Vào **Cài đặt → Agent (MCP)** hoặc bấm **Kết nối MCP** trên thanh công cụ.
-2. Bật **Bật MCP server** (bật thêm **Cho phép agent ghi** nếu muốn agent sửa slide hoặc điều khiển preview).
-3. Sao chép cấu hình tạo sẵn cho **Codex** (`config.toml`) hoặc lệnh `claude mcp add` cho **Claude Code**, khởi động lại client rồi kiểm tra bằng `/mcp`.
+#### Kết nối AI Agent (MCP) — Gemini, ChatGPT/Codex, Claude, OpenCode, Cursor…
+1. Vào **Cài đặt → Agent (MCP)** hoặc bấm **Kết nối MCP** trên thanh công cụ và bật **Bật MCP server** (bật thêm **Cho phép agent ghi** nếu muốn agent sửa slide hoặc chạy preview).
+2. Chọn provider (**Codex / ChatGPT**, **Claude Code**, **Claude Desktop**, **Gemini CLI**, **Antigravity**, **OpenCode**, **VS Code / Copilot**, **Cursor / JSON chuẩn**).
+3. Bấm **Tự động cài** để Studio tự gộp cấu hình an toàn (có bản sao lưu) hoặc sao chép cấu hình/lệnh CLI, sau đó khởi động lại client để kết nối. Nhiều provider có thể kết nối song song cùng lúc.
 
 #### Cộng tác nhóm qua GitHub (`git-collab`)
 1. Điều phối tạo **GitHub OAuth App** có bật **Device Flow** và gửi Client ID cho nhóm.

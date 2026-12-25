@@ -29,7 +29,8 @@ export function createMcpController(options: {
       port: runtime?.port ?? null,
       lastConnectedAt: runtime?.lastConnectedAt ?? null,
       lastCallAt,
-      failed
+      failed,
+      connectedClients: runtime?.connectedClients ?? []
     }
   }
 

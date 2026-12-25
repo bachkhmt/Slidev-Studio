@@ -63,6 +63,13 @@ export interface ElectronAPI {
     rotateToken(): Promise<void>
     config(): Promise<import('../shared/mcp').McpClientConfig>
     copyCodexConfig(): Promise<void>
+    copyProviderConfig?(
+      providerId: import('../shared/mcp').McpProviderId,
+      kind?: 'snippet' | 'cli'
+    ): Promise<void>
+    installProvider?(
+      providerId: import('../shared/mcp').McpProviderId
+    ): Promise<import('../shared/mcp').McpInstallResult>
     onChange(callback: (status: import('../shared/mcp').McpStatus) => void): () => void
   }
   documents?: {
