@@ -93,6 +93,22 @@ describe.skipIf(!hasTectonic).concurrent('BK_style2_latex compiled with Tectonic
   })
 })
 
+describe.skipIf(!hasTectonic).concurrent('dl-assignment-report compiled with Tectonic', () => {
+  it('keeps Vietnamese letters in order inside code', { timeout: 120000 }, async () => {
+    const { result, text } = await compile('dl', 'dl-assignment-report', (source) =>
+      source.replace(
+        '\\end{document}',
+        () =>
+          `\\section{Mã nguồn}\n\\begin{lstlisting}\n# chú thích tiếng Việt được giữ\n# ${LETTERS}\n\\end{lstlisting}\n\\end{document}`
+      )
+    )
+    expect(compact(text)).toContain('#chúthíchtiếngViệtđượcgiữ')
+    // Drop the line numbers of the wrapped listing before comparing.
+    expect(compact(text).replace(/\d/g, '')).toContain(compact(LETTERS))
+    expect(result.warning).toBeUndefined()
+  })
+})
+
 describe.skipIf(!hasTectonic || !hasPandoc).concurrent('BK_style2_md compiled with Pandoc and Tectonic', () => {
   it('prints Vietnamese in the cover, body, styles and code', { timeout: 120000 }, async () => {
     const { result, text } = await compile('md-text', 'BK_style2_md', markdownBody(
