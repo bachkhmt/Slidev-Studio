@@ -8,9 +8,11 @@ import os from 'os'
 import { DEFAULT_SETTINGS, type AppSettings, type DeepPartial, type SettingsGroup } from '../../shared/settings'
 import { validateSettingsImportFields } from '../utils/settingsImportValidation'
 import { dataDir } from '../utils/dataDir'
+import type { ReportRenderer } from '../../shared/reports'
 
 export interface ProjectItem {
   kind?: 'slidev' | 'latex' | 'markdown-report'
+  reportRenderer?: ReportRenderer
   id: string
   name: string
   path: string

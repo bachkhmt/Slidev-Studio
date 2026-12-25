@@ -1,10 +1,12 @@
 /// <reference types="vite/client" />
 import type { AppSettings, DeepPartial, ExportFormat, ExportOptions, SettingsGroup } from '../shared/settings'
+import type { ReportRenderer } from '../shared/reports'
 
 export type { AppSettings, ExportFormat, ExportOptions } from '../shared/settings'
 
 export interface ProjectItem {
   kind?: 'slidev' | 'latex' | 'markdown-report'
+  reportRenderer?: ReportRenderer
   id: string
   name: string
   path: string

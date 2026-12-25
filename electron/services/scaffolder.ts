@@ -11,6 +11,7 @@ import { installQueue } from './installQueue'
 import { parse } from 'yaml'
 import { renderTemplate } from './templateRender'
 import { parseManifest } from '../../shared/collab'
+import { BK_STYLE2_MARKDOWN } from '../../shared/reports'
 
 const __filename = typeof import.meta.filename === 'string' ? import.meta.filename : fileURLToPath(import.meta.url)
 const __dirname = typeof import.meta.dirname === 'string' ? import.meta.dirname : path.dirname(__filename)
@@ -42,6 +43,20 @@ export const BUNDLED_TEMPLATES: TemplateInfo[] = [
     kind: 'latex',
     name: 'Báo cáo LaTeX A4',
     description: 'Mẫu có bìa, mục lục, danh sách hình, danh sách bảng và một phần nội dung mẫu.',
+    theme: 'LaTeX · A4 · Tectonic'
+  },
+  {
+    id: BK_STYLE2_MARKDOWN,
+    kind: 'markdown-report',
+    name: BK_STYLE2_MARKDOWN,
+    description: 'Soạn main.md với bìa Bách Khoa hai khung, mục lục, bảng và hình theo bố cục BK_style2.',
+    theme: 'Markdown · A4 · Pandoc + Tectonic'
+  },
+  {
+    id: 'BK_style2_latex',
+    kind: 'latex',
+    name: 'BK_style2_latex',
+    description: 'Soạn main.tex với bìa Bách Khoa hai khung, mục lục, bảng và hình theo bố cục BK_style2.',
     theme: 'LaTeX · A4 · Tectonic'
   },
   {
@@ -158,28 +173,42 @@ export class Scaffolder {
     signal?: AbortSignal
   ): Promise<ProjectItem> {
     const { name, targetDir, templateId, title, author } = options
-    if (templateId === 'dl-assignment-report' || templateId === 'dl-assignment-markdown') {
-      const markdown = templateId === 'dl-assignment-markdown'
+    const template = BUNDLED_TEMPLATES.find((item) => item.id === templateId)
+    if (template?.kind === 'latex' || template?.kind === 'markdown-report') {
+      const markdown = template.kind === 'markdown-report'
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error('Tên thư mục chỉ gồm chữ không dấu, số, dấu chấm, gạch ngang hoặc gạch dưới (tối đa 64 ký tự).')
       if (options.customTheme) throw new Error('Theme Slidev chỉ áp dụng cho bài thuyết trình.')
       const destination = path.resolve(targetDir, name)
       if (await fs.pathExists(destination)) throw new Error('Thư mục đã tồn tại. Hãy chọn tên khác.')
-      const escapeTex = (value: string) => value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').slice(0, 200).replace(/[\\{}$&#_%~^]/g, (char) => ({
+      const cleanText = (value: string) => value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').slice(0, 200)
+      const displayTitle = cleanText(title?.trim() || '[Report Title: Subtitle]')
+      const displayAuthor = cleanText(author?.trim() || '[STUDENT NAME 1]')
+      const escapeTex = (value: string) => value.replace(/[\\{}$&#_%~^]/g, (char) => ({
         '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', '$': '\\$', '&': '\\&', '#': '\\#',
         '_': '\\_', '%': '\\%', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}'
       })[char]!)
       await fs.copy(path.join(this.getTemplatesDir(), templateId), destination, { overwrite: false, errorOnExist: true })
       try {
-        const main = path.join(destination, markdown ? 'main.md' : 'main.tex')
-        const cleanText = (value: string) => value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').slice(0, 200)
-        const raw = await fs.readFile(main, 'utf8')
-        const source = markdown ? raw
-          .replace(/"\{\{REPORT_TITLE\}\}"/g, () => JSON.stringify(cleanText(title?.trim() || '[Report Title: Subtitle]')))
-          .replace(/"\{\{AUTHOR\}\}"/g, () => JSON.stringify(cleanText(author?.trim() || '[STUDENT NAME 1]')))
-          : raw
-          .replace(/\{\{REPORT_TITLE\}\}/g, () => escapeTex(title?.trim() || '[Report Title: Subtitle]'))
-          .replace(/\{\{AUTHOR\}\}/g, () => escapeTex(author?.trim() || '[STUDENT NAME 1]'))
-        await fs.writeFile(main, source, 'utf8')
+        if (!markdown) {
+          const main = path.join(destination, 'main.tex')
+          const raw = await fs.readFile(main, 'utf8')
+          const source = raw.replace(/\{\{(REPORT_TITLE|AUTHOR)\}\}/g, (_, field) =>
+            escapeTex(field === 'REPORT_TITLE' ? displayTitle : displayAuthor)
+          )
+          await fs.writeFile(main, source, 'utf8')
+        } else {
+          const main = path.join(destination, 'main.md')
+          const raw = await fs.readFile(main, 'utf8')
+          const source = raw.replace(/"\{\{(REPORT_TITLE|AUTHOR)\}\}"/g, (_, field) => {
+            const value = field === 'REPORT_TITLE' ? displayTitle : displayAuthor
+            // P4AI metadata passes through Pandoc's Markdown reader before reaching LaTeX.
+            const literal = templateId === BK_STYLE2_MARKDOWN
+              ? value.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, '\\$&')
+              : value
+            return JSON.stringify(literal)
+          })
+          await fs.writeFile(main, source, 'utf8')
+        }
         const project = await projectStore.addProjectFromFolder(destination, true)
         win?.webContents.send('scaffold:log', markdown ? 'Đã tạo báo cáo Markdown. Đang mở preview PDF.' : 'Đã tạo báo cáo LaTeX. Mở workspace để biên dịch và xem PDF.')
         return project

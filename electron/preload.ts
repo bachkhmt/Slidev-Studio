@@ -30,7 +30,7 @@ const api = {
     compiler: () => ipcRenderer.invoke('reports:compiler'),
     installCompiler: () => ipcRenderer.invoke('reports:installCompiler'),
     status: (id: string) => ipcRenderer.invoke('reports:status', id),
-    compile: (id: string, entry: string) => ipcRenderer.invoke('reports:compile', id, entry),
+    compile: (id: string, entry: string, automatic = false) => ipcRenderer.invoke('reports:compile', id, entry, automatic),
     cancel: (id: string) => ipcRenderer.invoke('reports:cancel', id),
     readPdf: (id: string, entry: string, reference = false) => ipcRenderer.invoke('reports:readPdf', id, entry, reference),
     exportPdf: (id: string, entry: string) => ipcRenderer.invoke('reports:exportPdf', id, entry),
