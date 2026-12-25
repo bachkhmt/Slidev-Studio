@@ -12,6 +12,7 @@ import { parse } from 'yaml'
 import { renderTemplate } from './templateRender'
 import { parseManifest } from '../../shared/collab'
 import { BK_STYLE2_MARKDOWN } from '../../shared/reports'
+import { projectNameError } from '../../shared/projectName'
 
 const __filename = typeof import.meta.filename === 'string' ? import.meta.filename : fileURLToPath(import.meta.url)
 const __dirname = typeof import.meta.dirname === 'string' ? import.meta.dirname : path.dirname(__filename)
@@ -176,7 +177,8 @@ export class Scaffolder {
     const template = BUNDLED_TEMPLATES.find((item) => item.id === templateId)
     if (template?.kind === 'latex' || template?.kind === 'markdown-report') {
       const markdown = template.kind === 'markdown-report'
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error('Tên thư mục chỉ gồm chữ không dấu, số, dấu chấm, gạch ngang hoặc gạch dưới (tối đa 64 ký tự).')
+      const nameError = projectNameError(name)
+      if (nameError) throw new Error(nameError)
       if (options.customTheme) throw new Error('Theme Slidev chỉ áp dụng cho bài thuyết trình.')
       const destination = path.resolve(targetDir, name)
       if (await fs.pathExists(destination)) throw new Error('Thư mục đã tồn tại. Hãy chọn tên khác.')
@@ -248,11 +250,8 @@ export class Scaffolder {
     const safeTitle = cleanDisplayText(title, 'Tiêu đề', name)
     const safeAuthor = cleanDisplayText(author, 'Tác giả', 'Slidev Author')
 
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
-      throw new Error(
-        'Tên dự án chỉ được gồm chữ không dấu, số, dấu chấm, gạch ngang hoặc gạch dưới (tối đa 64 ký tự).'
-      )
-    }
+    const nameError = projectNameError(name)
+    if (nameError) throw new Error(nameError)
 
     if (
       customTheme &&
