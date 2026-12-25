@@ -60,8 +60,9 @@ describe('report compiler', () => {
       fakeChild(async () => {
         if (command === 'pandoc') {
           expect(args).toContain('--sandbox')
-          expect(args).toContain(await fs.realpath(input))
-          expect(args).toContain(await fs.realpath(layout))
+          // Native realpath expands Windows 8.3 short names (RUNNER~1), as the compiler's paths do.
+          expect(args).toContain(fs.realpathSync.native(input))
+          expect(args).toContain(fs.realpathSync.native(layout))
           await fs.writeFile(args[args.indexOf('--output') + 1], 'rendered TeX from Markdown')
         } else {
           expect(args).toContain('--untrusted')
