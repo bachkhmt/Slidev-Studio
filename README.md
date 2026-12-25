@@ -1,204 +1,139 @@
+<div align="center">
+
+<img src="build/icon.png" alt="Slidev Studio" width="84" height="84" />
+
 # Slidev Studio
 
-Slidev Studio là ứng dụng desktop để tạo, quản lý và chỉnh sửa bài thuyết trình Slidev. Ứng dụng tích hợp Monaco Editor, xem trước theo thời gian thực và xuất slide, đồng thời hỗ trợ soạn báo cáo Markdown và LaTeX khổ A4, cùng tính năng cộng tác qua GitHub.
+**Ứng dụng desktop để soạn bài thuyết trình [Slidev](https://sli.dev/), báo cáo học thuật A4 (Markdown & LaTeX), cộng tác nhóm qua GitHub và kết nối AI Agent qua MCP.**
 
-[GitHub Releases](https://github.com/bachkhmt/Slidev-Studio/releases)
+[![Validate CI](https://github.com/bachkhmt/Slidev-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/bachkhmt/Slidev-Studio/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-1.0.2-2563eb.svg)](https://github.com/bachkhmt/Slidev-Studio/releases)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.12.0-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Electron](https://img.shields.io/badge/Electron-44-47848F.svg?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
-## Tính năng nổi bật
+[Tải bản phát hành](https://github.com/bachkhmt/Slidev-Studio/releases) · [Tính năng](#tính-năng-chính) · [Setup](#cài-đặt-và-setup) · [Lệnh thường dùng](#đóng-gói-và-kiểm-thử) · [Tài liệu](#tài-liệu-chi-tiết)
 
-- **Quản lý dự án.** Mở thư mục có sẵn hoặc clone từ Git. Workspace hỗ trợ cả dự án có một file `slides.md` và dự án có nhiều bộ slide trong cùng thư mục.
-- **Tạo dự án từ mẫu.** Chọn tên và vị trí, chọn mẫu, rồi nhập tiêu đề và tác giả. Studio hiển thị tiến độ cài dependencies và mở workspace khi dự án sẵn sàng. Có chín theme Slidev gồm Default, Frankfurt Academic, Seriph, Bricks, Apple Basic, Shibainu, Penguin, Dracula và HCMUT Bách Khoa.
-- **Monaco Editor.** Chỉnh sửa Markdown và Vue, duyệt nội dung qua cây thư mục và lưu bằng `Ctrl+S` hoặc `Cmd+S`. Tự lưu mặc định sau 1,2 giây và tạm dừng nếu frontmatter, khối code, công thức hoặc thẻ component chưa đóng.
-- **Xem trước trực tiếp.** Studio tự cấp cổng cho mỗi Slidev dev server và cập nhật nội dung qua Vite HMR. Có thể mở bản xem trước trong trình duyệt hoặc chuyển sang chế độ Presenter.
-- **Nhiều tab.** Mở và chỉnh sửa nhiều dự án cùng lúc. Studio quản lý và dừng các tiến trình Slidev khi thoát ứng dụng.
-- **Xuất bản và tùy chỉnh.** Xuất PDF, PNG, PowerPoint (`.pptx`) hoặc bản web tĩnh. Cài đặt cho phép đổi giao diện, cỡ chữ editor, thư mục lưu mặc định và đường dẫn Node.js.
+</div>
 
-## Báo cáo Markdown / PDF
+---
 
-Chọn **Tạo dự án mới → Báo cáo Markdown → Báo cáo Assignment Bách Khoa**. Điền thông tin bìa trong YAML ở đầu `main.md`, rồi viết nội dung, bảng, hình và công thức bằng Markdown.
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="reports/exports/markdown/workspace.png" alt="Báo cáo Markdown A4" />
+      <br /><sub>Báo cáo Markdown A4 & xem trước PDF</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="reports/exports/latex/workspace.png" alt="Báo cáo LaTeX A4" />
+      <br /><sub>Báo cáo LaTeX A4 biên dịch bằng Tectonic</sub>
+    </td>
+  </tr>
+</table>
 
-Dùng **Lưu & cập nhật PDF** để tạo bản xem trước hoặc bật **Tự cập nhật khi lưu**. Studio tự dàn trang A4, tạo bìa, mục lục, danh sách hình và bảng, rồi đánh số trang. Khi có lỗi ở YAML hoặc tệp ảnh, workspace báo lỗi và giữ bản PDF thành công gần nhất. Chọn **Xuất PDF** để lưu bản hoàn chỉnh.
+## Tính năng chính
 
-Bản đóng gói xuất PDF Markdown bằng Electron. [Cú pháp và mẫu Markdown](electron/templates/dl-assignment-markdown/README.md)
+- **Soạn thảo & Xem trước trực tiếp:** Monaco Editor đóng gói ngoại tuyến (có Tìm kiếm & Thay thế, Auto-save Guard), xem trước Slidev qua Vite HMR với 3 chế độ (**Theo trang**, **Cuộn dọc**, **Cuộn ngang**), Presenter mode và **Click-to-Source** (`Alt + Click`).
+- **Đa dự án & Đa tab:** Mở thư mục có sẵn, clone Git hoặc khởi tạo từ **14 bộ mẫu** (10 mẫu Slidev gồm `hcmut-bach`, `git-collab`, `frankfurt-academic`…; 2 mẫu báo cáo Markdown A4 `dl-assignment-markdown`, `BK_style2_md`; 2 mẫu báo cáo LaTeX A4 `dl-assignment-report`, `BK_style2_latex`). Lưu bố cục chia khung theo từng dự án và tự quản lý tiến trình dev server.
+- **Báo cáo học thuật A4:** Xuất PDF A4 từ Markdown (HTML/CSS bằng Electron hoặc Pandoc + Tectonic) và LaTeX (Tectonic/XeTeX, tắt shell escape, hỗ trợ tiếng Việt Unicode), tự giữ bản PDF thành công gần nhất khi có lỗi.
+- **Tích hợp AI Agent (MCP):** Máy chủ MCP cục bộ trên `127.0.0.1` kết nối **Codex** / **Claude Code** qua Node STDIO shim, hỗ trợ đọc slide/lỗi biên dịch và ghi có bảo vệ (tắt ghi mặc định, kiểm tra SHA-256 và không ghi đè bản nháp chưa lưu).
+- **Cộng tác GitHub & Xuất bản:** Chia slide theo từng section (`git-collab`) với OAuth Device Flow, Lưu nháp / Đồng bộ / Gửi PR ngay trong app; xuất **PDF**, **PNG**, **PPTX**, **Markdown** và **web tĩnh**.
 
-Trong bản xem trước slide và PDF, giữ `Ctrl` rồi cuộn chuột để thu phóng. Có ba chế độ xem gồm **Theo trang**, **Cuộn dọc** và **Cuộn ngang**.
+---
 
-## Báo cáo LaTeX / PDF
+## Cài đặt và Setup
 
-### Tạo báo cáo LaTeX mới
+### 1. Yêu cầu hệ thống
 
-1. Chọn **Tạo dự án mới → Báo cáo LaTeX**, nhập tên thư mục và nơi lưu dự án.
-2. Chọn mẫu **Báo cáo LaTeX A4**, nhập tiêu đề và tác giả, rồi bấm **Tạo dự án & Mở ngay**.
-3. Sửa `main.tex` để cập nhật bìa, gói LaTeX và các phần được đưa vào báo cáo. Nội dung mẫu nằm trong `1-Sample Section.tex`, hình mẫu nằm trong `image/`.
-4. Bấm **Lưu & biên dịch** để tạo bản xem trước từ nguồn hiện tại. Preview ban đầu là PDF đi kèm mẫu.
+- **Node.js `>= 22.12.0`** (khuyến nghị **22 LTS**) và **npm**
+- **Git** (cần cho clone dự án và cộng tác GitHub)
+- **Hệ điều hành:** Windows x64, macOS 13+ (yêu cầu của Electron 44), hoặc Linux
+- **Tùy chọn:** **Pandoc** nếu dùng mẫu `BK_style2_md` (còn **Tectonic** cho LaTeX có thể cài trực tiếp trong app)
 
-### Mở dự án LaTeX có sẵn
+> **Dùng ngay không cần build:** Tải bộ cài mới nhất tại [GitHub Releases](https://github.com/bachkhmt/Slidev-Studio/releases). Máy vẫn cần có Node.js & npm để chạy dev server cho dự án Slidev.
 
-1. Giữ các tệp `.tex`, lớp `.cls`, gói `.sty`, thư mục hình và tệp tài liệu tham khảo `.bib` theo cấu trúc dự án. Các đường dẫn trong `\input`, `\include`, `\includegraphics` và `\bibliography` được tra từ thư mục gốc khi biên dịch.
-2. Chọn **Mở thư mục có sẵn** trên màn hình chính rồi chọn thư mục gốc. Studio tự nhận báo cáo có `main.tex` khai báo `\documentclass` nếu thư mục không có `package.json`.
-3. Nếu tệp chính có tên khác hoặc thư mục có `package.json`, đặt `studio-report.json` ở thư mục gốc và khai báo tệp `.tex` chính. Ví dụ cho `report.tex`.
-
-   ```json
-   {
-     "version": 1,
-     "kind": "latex",
-     "mainFile": "report.tex"
-   }
-   ```
-
-### Cài Tectonic và biên dịch
-
-- Nếu workspace hiện nút **Cài bộ biên dịch**, bấm nút đó để Studio tải và kiểm tra Tectonic. Nếu đã cài Tectonic trên máy, chạy `tectonic --version` để kiểm tra `PATH`, rồi mở lại Studio. Dự án báo cáo dùng Tectonic và không cần chạy `npm install` trong thư mục tài liệu.
-- Lần biên dịch đầu cần Internet nếu thiếu gói hoặc font LaTeX. Studio lưu runtime và cache trong `~/.slidev-studio/`. Những lần sau có thể biên dịch offline khi cache đã đủ.
-- **Lưu & biên dịch** tạo PDF trong `.studio-latex/`. Bật **Biên dịch khi lưu** nếu muốn cập nhật bản xem trước sau mỗi lần lưu. Dùng **Xuất PDF** để biên dịch và chọn nơi lưu file hoàn chỉnh.
-- Khi biên dịch lỗi, mở **Nhật ký biên dịch** để xem tệp, dòng hoặc gói được báo lỗi. Studio giữ bản PDF thành công gần nhất. Tectonic dùng XeTeX và tắt shell escape. Với dự án cũ dùng pdfLaTeX, kiểm tra lại font, dấu tiếng Việt và các gói phụ thuộc trình biên dịch.
-
-[Cấu trúc và cách chỉnh mẫu LaTeX](electron/templates/dl-assignment-report/README.md)
-
-## Khởi chạy ứng dụng
-
-### Quick Start
-
-Cài Git, Node.js **22 LTS** và npm. Nếu phiên bản đang dùng đã chỉ định Node.js trong `.nvmrc` và npm trong `packageManager`, dùng các phiên bản đó. Chạy các lệnh sau từ thư mục gốc của repo.
+### 2. Setup môi trường phát triển
 
 ```bash
+# 1. Clone mã nguồn
+git clone https://github.com/bachkhmt/Slidev-Studio.git
+cd Slidev-Studio
+
+# 2. Cài đặt dependencies
 npm ci
+
+# 3. Khởi chạy chế độ phát triển
 npm run dev
 ```
 
-### Kiểm tra mã nguồn và build
+Kiểm tra nhanh mã nguồn và build sản phẩm vào `out/`:
 
 ```bash
-npm run lint
-npm test
-npm run build
+npm run lint && npm run typecheck && npm test && npm run build
+npm run start # Mở bản vừa build
 ```
 
-`npm run build` kiểm tra kiểu TypeScript rồi biên dịch Electron main, preload và giao diện React vào `out/`. Dùng `npm run start` để mở bản vừa build.
+### 3. Setup các tính năng tùy chọn
 
-### Đóng gói ứng dụng
+#### Báo cáo LaTeX & `BK_style2_md`
+1. Mở một dự án báo cáo LaTeX và bấm **Cài bộ biên dịch** để Studio tự tải & xác thực **Tectonic** (lưu tại `~/.slidev-studio/`). Lần biên dịch đầu cần Internet để tải gói TeX, các lần sau chạy offline.
+2. Nếu dùng mẫu `BK_style2_md`, cài thêm [Pandoc](https://pandoc.org/installing.html) trên máy rồi mở lại Studio.
+3. Khi mở dự án LaTeX có sẵn mà tệp chính không phải `main.tex` (hoặc thư mục có `package.json`), đặt tệp `studio-report.json` ở thư mục gốc:
+   ```json
+   { "version": 1, "kind": "latex", "mainFile": "report.tex" }
+   ```
 
-| Nền tảng           | Lệnh                                     | Đầu ra                    |
-| ------------------ | ---------------------------------------- | ------------------------- |
-| Windows x64        | `npm run build:win -- --publish never`   | Bộ cài `.exe`             |
-| macOS (thử nghiệm) | `npm run build:mac -- --publish never`   | `.dmg` và ứng dụng `.app` |
-| Linux (thử nghiệm) | `npm run build:linux -- --publish never` | `.AppImage`               |
+#### Kết nối AI Agent (MCP) cho Codex / Claude Code
+1. Vào **Cài đặt → Agent (MCP)** hoặc bấm **Kết nối MCP** trên thanh công cụ.
+2. Bật **Bật MCP server** (bật thêm **Cho phép agent ghi** nếu muốn agent sửa slide hoặc điều khiển preview).
+3. Sao chép cấu hình tạo sẵn cho **Codex** (`config.toml`) hoặc lệnh `claude mcp add` cho **Claude Code**, khởi động lại client rồi kiểm tra bằng `/mcp`.
 
-Chạy lệnh trên hệ điều hành tương ứng. Bản 1.0.2 xuất vào `dist/`. Xem `directories.output` trong `electron-builder.yml` để xác định đường dẫn của phiên bản đang dùng. Trên Windows, mở file Setup để cài hoặc chạy `win-unpacked/Slidev Studio.exe` trong thư mục đầu ra. Giữ nguyên thư mục `win-unpacked` khi dùng bản chạy trực tiếp.
+#### Cộng tác nhóm qua GitHub (`git-collab`)
+1. Điều phối tạo **GitHub OAuth App** có bật **Device Flow** và gửi Client ID cho nhóm.
+2. Thành viên đăng nhập GitHub tại màn hình chính của Studio (token lưu trong keychain/keyring hệ điều hành), mở repo và chọn section phụ trách. Xem chi tiết tại [git-collab/README.md](electron/templates/git-collab/README.md).
 
-Máy dùng Studio cần Node.js và npm để cài dependencies và chạy preview cho dự án Slidev.
+---
 
-## Cộng tác theo section
+## Đóng gói và Kiểm thử
 
-Chọn mẫu **Cộng tác theo section** để tạo bài Slidev có ba section và phân công thành viên qua GitHub. Mỗi người chỉnh sửa section được giao và thư mục tài nguyên tương ứng. Workspace hỗ trợ **Lưu nháp**, **Đồng bộ**, **Gửi bài** và xem trước từng section hoặc toàn bài. Bản xuất PDF, PPTX hoặc web của toàn bài lấy nội dung từ nhánh chính trên `origin`.
+| Mục đích | Lệnh |
+| :--- | :--- |
+| Chạy unit & component test | `npm test` |
+| Chuẩn bị & chạy Electron E2E | `npm run test:desktop:prepare && npm run test:e2e` |
+| Chuẩn bị Tectonic cho test LaTeX | `npm run build && npm run test:report:prepare` |
+| So khớp mẫu báo cáo với PDF gốc | `npm run check:templates` *(xuất báo cáo tại `.cache/template-check/index.html`)* |
+| Kiểm thử xuất PDF / PPTX / Web | `npm run test:export` |
+| Đo hiệu năng desktop | `npm run test:benchmark` |
+| Đóng gói Windows x64 (`.exe`) | `npm run build:win -- --publish never` |
+| Đóng gói macOS (`.dmg`, `.app`) | `npm run build:mac -- --publish never` |
+| Đóng gói Linux (`.AppImage`) | `npm run build:linux -- --publish never` |
 
-Đăng nhập GitHub từ màn hình chính bằng Client ID của OAuth App đã bật Device Flow. Người điều phối tạo repo, mời thành viên và cấu hình bảo vệ nhánh. [Thiết lập cộng tác](electron/templates/git-collab/README.md)
+> Chạy lệnh đóng gói trên đúng hệ điều hành tương ứng; bản build xuất ra `dist/` ([electron-builder.yml](electron-builder.yml)). Quy trình ký mã & phát hành xem tại [docs/release.md](docs/release.md).
 
-## Cấu trúc thư mục
+---
+
+## Cấu trúc mã nguồn
 
 ```text
 Slidev-Studio/
 ├── electron/
-│   ├── main.ts                         # Vòng đời ứng dụng và cửa sổ Electron
-│   ├── preload.ts                      # API qua contextBridge
-│   ├── ipc/
-│   │   ├── projects.ipc.ts             # Quản lý dự án
-│   │   ├── process.ipc.ts              # Điều khiển Slidev dev server
-│   │   ├── fs.ipc.ts                   # Đọc, ghi và duyệt tệp
-│   │   ├── scaffold.ipc.ts             # Tạo dự án từ mẫu
-│   │   ├── export.ipc.ts               # Xuất slide
-│   │   ├── reports.ipc.ts              # Xem trước và xuất báo cáo
-│   │   └── collab.ipc.ts               # Cộng tác qua GitHub
-│   ├── services/
-│   │   ├── projectStore.ts             # Danh sách dự án và cài đặt
-│   │   ├── processManager.ts           # Tiến trình Slidev dev server
-│   │   ├── portFinder.ts               # Cấp phát cổng
-│   │   ├── scaffolder.ts               # Tạo dự án từ mẫu
-│   │   ├── reportManager.ts            # Vòng đời và xuất bản báo cáo
-│   │   └── markdownPdf.ts              # Dựng PDF từ báo cáo Markdown
-│   └── templates/
-│       ├── default/                    # Mẫu Slidev mặc định
-│       ├── apple-basic/
-│       ├── bricks/
-│       ├── dracula/
-│       ├── frankfurt-academic/
-│       ├── penguin/
-│       ├── seriph/
-│       ├── shibainu/
-│       ├── hcmut-bach/                 # Mẫu Slidev với theme HCMUT đi kèm
-│       ├── git-collab/                 # Mẫu cộng tác theo section
-│       ├── dl-assignment-markdown/     # Mẫu báo cáo Markdown A4
-│       └── dl-assignment-report/       # Mẫu báo cáo LaTeX
-├── src/
-│   ├── App.tsx                         # Điều hướng và workspace
-│   ├── main.tsx                        # Điểm khởi chạy giao diện React
-│   ├── pages/
-│   │   ├── HomeDashboard.tsx           # Quản lý dự án
-│   │   ├── NewProjectWizard.tsx        # Tạo dự án
-│   │   ├── ProjectWorkspace.tsx        # Workspace Slidev
-│   │   ├── ReportWorkspace.tsx         # Workspace báo cáo
-│   │   └── SettingsPage.tsx            # Cài đặt ứng dụng
-│   ├── components/
-│   │   ├── EditorPane.tsx              # Trình soạn thảo Monaco
-│   │   ├── FileTree.tsx                # Cây thư mục dự án
-│   │   ├── PreviewPane.tsx             # Xem trước Slidev
-│   │   ├── PdfPreview.tsx              # Xem trước PDF
-│   │   └── ExportDialog.tsx            # Hộp thoại xuất slide
-│   └── ipc-client.ts                   # Gọi API qua preload
-├── shared/                             # Kiểu dữ liệu dùng chung giữa Electron và React
-├── build/                              # Tài nguyên đóng gói
-├── examples/                           # Dự án mẫu
-├── reports/                            # Kết quả kiểm thử và benchmark
-├── scripts/                            # Công cụ kiểm thử, đóng gói và phát hành
-├── tests/                              # Test, fixture và kịch bản Electron E2E
-├── electron-builder.yml                # Cấu hình bộ cài
-├── electron.vite.config.ts             # Cấu hình build Electron
-└── package.json                        # Dependencies và lệnh npm
+│   ├── ipc/           # Xử lý IPC (projects, process, fs, scaffold, export, reports, collab, settings, mcp)
+│   ├── mcp/           # Máy chủ MCP cục bộ, STDIO config & 12 công cụ đọc/ghi có bảo vệ
+│   ├── services/      # ProcessManager, ReportManager, Scaffolder, MarkdownPdf, ReportPandoc, Collaboration…
+│   ├── templates/     # 14 bộ mẫu Slidev, báo cáo Markdown A4 và LaTeX A4
+│   └── utils/         # Atomic write, fileMutex, guardedWrite, pathGuard…
+├── src/               # Giao diện React + TypeScript (pages, components, hooks, state, themes)
+├── shared/            # Kiểu dữ liệu & hằng số dùng chung giữa Electron và Renderer
+├── scripts/           # Build MCP shim, chuẩn bị E2E, benchmark & bộ kiểm mẫu báo cáo (template-check)
+├── docs/              # Tài liệu kỹ thuật (preview debug, phát hành, thiết kế)
+├── reports/           # Báo cáo kiểm chứng, benchmark và ảnh giao diện
+└── tests/             # Vitest unit/component tests, fixtures & Playwright E2E
 ```
 
-## Bản hoàn thiện theo kế hoạch 2/10
+---
 
-Dùng Node.js **22.12+** để phát triển. Monaco và worker được đóng gói cục bộ;
-editor dùng được offline, còn lần đầu cài dependency/theme của deck cần mạng.
-Cấu hình được ghi nguyên tử, giữ bản sao `.bak` và bản hỏng `.corrupt-*` để khôi phục.
-Mật khẩu remote dùng kho mã hóa của hệ điều hành và bị loại khỏi file export Settings.
+## Tài liệu chi tiết
 
-Tab khôi phục chỉ chạy server khi được chọn. Cài đặt máy chủ có giới hạn server
-đồng thời (mặc định 3) và thời gian tự dừng tab nền (0 là tắt).
-Dashboard phân biệt **Bỏ khỏi danh sách**, **Thùng rác**, **Định vị lại**.
-Cây file tải theo thư mục, cập nhật theo watcher, hỗ trợ tạo/đổi tên/Thùng rác.
-Editor chặn file nhị phân và file lớn hơn 2 MiB; export và tạo dự án có nút hủy.
-
-Dữ liệu localStorage/IndexedDB của preview được tách theo từng dự án bằng partition
-riêng; dữ liệu từ partition chung cũ không được chuyển tự động. Source-jump và đồng bộ
-con trỏ hỗ trợ `src:` lồng nhau, hash chọn slide và tệp được dùng nhiều lần.
-
-### Nâng cấp Slidev
-
-Đổi version → cập nhật fixture `/overview` → chạy `npm test` → thử cả ba chế độ
-preview và HMR trên app. DOM nội bộ không tương thích sẽ hiện banner để chuyển về
-chế độ theo trang. Xem [debug Preview](docs/preview-debug.md),
-[báo cáo triển khai](docs/implementation-2-10.md) và [phát hành desktop](docs/release.md).
-## Kiểm thử desktop và hiệu năng
-
-Tạo dự án từ mẫu báo cáo Markdown trong Studio, sau đó cập nhật bản xem trước và xuất PDF để thử quy trình.
-
-Monaco và các worker được đóng gói cùng ứng dụng để editor hoạt động offline. Workspace giữ bản nháp khi chuyển tệp, xử lý nội dung chưa lưu trước khi đóng tab và giữ tối đa hai bản xem trước gần dùng.
-
-| Lệnh                           | Mục đích                                                  |
-| ------------------------------ | --------------------------------------------------------- |
-| `npm test`                     | Chạy unit test và component test                          |
-| `npm run test:desktop:prepare` | Cài runtime Slidev dùng cho kiểm thử                      |
-| `npm run test:report:prepare`  | Chuẩn bị Tectonic và cache TeX cho ca LaTeX sau khi build |
-| `npm run check:templates`      | So mẫu báo cáo DL với PDF gốc, ghi báo cáo HTML có ảnh    |
-| `npm run test:e2e`             | Build và chạy kiểm thử trên Electron                      |
-| `npm run test:export`          | Kiểm thử xuất PDF, PPTX và web                            |
-| `npm run test:benchmark`       | Đo hiệu năng desktop                                      |
-
-Chuẩn bị runtime Slidev trước khi chạy E2E. Với ca LaTeX, chạy `npm run build` rồi chuẩn bị Tectonic trước khi chạy bộ test. [Báo cáo kiểm chứng](reports/implementation.md) · [Kết quả kiểm thử Windows](reports/validation.md)
-
-## Tài liệu
-
-- [Tích hợp báo cáo Markdown](reports/markdown-template-integration.md)
-- [Tích hợp báo cáo LaTeX](reports/latex-template-integration.md)
-- [Triển khai và kiểm thử cộng tác](reports/team-workflow.md)
+- **Mẫu báo cáo:** [dl-assignment-markdown](electron/templates/dl-assignment-markdown/README.md) · [BK_style2_md](electron/templates/BK_style2_md/README.md) · [dl-assignment-report](electron/templates/dl-assignment-report/README.md) · [BK_style2_latex](electron/templates/BK_style2_latex/README.md)
+- **Cộng tác nhóm:** [Thiết lập git-collab](electron/templates/git-collab/README.md) · [Hướng dẫn làm việc nhóm Git](HUONG_DAN_LAM_VIEC_NHOM_GIT.md)
+- **Kỹ thuật & Phát hành:** [Debug Preview](docs/preview-debug.md) · [Phát hành desktop](docs/release.md) · [Bộ kiểm mẫu báo cáo](docs/superpowers/specs/2026-12-25-template-checker-design.md) · [Báo cáo kiểm chứng](reports/implementation.md)
