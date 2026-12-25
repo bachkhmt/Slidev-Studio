@@ -377,10 +377,30 @@
 \setlength{\textfloatsep}{5pt plus 2pt minus 2pt}
 \setlength{\intextsep}{10pt plus 2pt minus 2pt}
 
+% ── Cover that always fits one page ──────────────────────────────────
+% The logo is 8cm wide. When a long title or many students need the room,
+% the cover is measured first and the logo gives up the missing height.
+\newlength{\coverlogoheight}
+\newlength{\coveroverflow}
+\newcommand{\coverlogo}{%
+  \includegraphics[width=8cm,height=\coverlogoheight,keepaspectratio]{image/hcmut.png}}
+\NewDocumentEnvironment{fitcover}{+b}{%
+  \par
+  \setlength{\coverlogoheight}{20cm}%
+  \settoheight{\coverlogoheight}{\coverlogo}%
+  % The empty box stands for the line of the frame drawing, which \pagetotal already counts.
+  \setbox0=\vbox{\hsize=\textwidth \hbox{}#1}%
+  \setlength{\coveroverflow}{\dimexpr\pagetotal+\ht0+\dp0+2pt-\textheight\relax}%
+  \ifdim\coveroverflow>0pt
+    \addtolength{\coverlogoheight}{-\coveroverflow}%
+    \ifdim\coverlogoheight<2cm \setlength{\coverlogoheight}{2cm}\fi
+  \fi
+  #1}{}
+
 % ══════════════════════════════════════════════════════════════════════
 \begin{document}
 
-% ── Title page (UNCHANGED) ───────────────────────────────────────────
+% ── Title page ───────────────────────────────────────────
 \hypersetup{pageanchor=false}
 \begin{titlepage}
 \begin{tikzpicture}[remember picture, overlay]
@@ -394,7 +414,11 @@
     ($(current page.south east) + (-22mm,17mm)$);
 \end{tikzpicture}
 
+\begin{fitcover}
 \begin{center}
+% Keep every cover line as wide as the two rules, inside the frame.
+\advance\leftskip 0.075\linewidth
+\advance\rightskip 0.075\linewidth
 \vspace{-0.5cm}
 {\fontsize{13pt}{16pt}\selectfont\bfseries
   VIETNAM NATIONAL UNIVERSITY, HO CHI MINH CITY \\[2pt]
@@ -402,7 +426,7 @@
   FACULTY OF COMPUTER SCIENCE AND ENGINEERING
 }
 
-\includegraphics[width=8cm]{image/hcmut.png}
+\coverlogo
 
 {\Large\bfseries ASSIGNMENT [N]} \\[4pt]
 {\LARGE\bfseries \MakeUppercase{[Course Name] --- [Course Code]}} \\[4pt]
@@ -429,6 +453,7 @@
 {\normalsize HO CHI MINH CITY, [Month Year]}
 
 \end{center}
+\end{fitcover}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
