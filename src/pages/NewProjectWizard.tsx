@@ -15,6 +15,8 @@ import {
   Moon
 } from 'lucide-react'
 import api, { TemplateInfo, ProjectItem } from '../ipc-client'
+import { projectNameError } from '../../shared/projectName'
+import { ipcErrorMessage } from '../lib/ipcError'
 
 interface NewProjectWizardProps {
   onCancel: () => void
@@ -113,8 +115,8 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
         ...(customTheme.trim() ? { customTheme: customTheme.trim() } : {})
       })
       onCreated(newProj)
-    } catch (err: any) {
-      setError(err.message || 'Lỗi khi tạo dự án')
+    } catch (err) {
+      setError(ipcErrorMessage(err, 'Lỗi khi tạo dự án'))
       setIsCreating(false)
     }
   }
@@ -234,7 +236,9 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
                     value={name}
                     onChange={(e) => {
                       setName(e.target.value)
-                      if (!title) setTitle(e.target.value)
+                      setError(null)
+                      // Follow the name until the user writes their own title.
+                      if (title === name) setTitle(e.target.value)
                     }}
                     placeholder="vd: KhoaHocDuLieu-K65 hoặc AI-Presentation"
                     autoFocus
@@ -461,8 +465,10 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
             {step < 3 ? (
               <button
                 onClick={() => {
-                  if (step === 1 && !name.trim()) {
-                    setError('Vui lòng nhập tên dự án')
+                  const invalid =
+                    step === 1 && (name.trim() ? projectNameError(name.trim()) : 'Vui lòng nhập tên dự án')
+                  if (invalid) {
+                    setError(invalid)
                     return
                   }
                   setError(null)

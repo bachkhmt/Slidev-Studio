@@ -1,25 +1,44 @@
+import { access, constants, stat } from 'node:fs/promises'
+import path from 'node:path'
 import type { McpClientConfig } from '../../shared/mcp'
 
+// MCP clients can start the shim during discovery even when Studio is closed.
+// Never use the Electron GUI executable, even if the client drops its environment.
+export async function findMcpNode(searchPath: string): Promise<string> {
+  const name = process.platform === 'win32' ? 'node.exe' : 'node'
+  for (const dir of searchPath.split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue
+    const candidate = path.join(dir, name)
+    try {
+      await access(candidate, constants.X_OK)
+      if ((await stat(candidate)).isFile()) return candidate
+    } catch {
+      // Try the next entry in Studio's PATH.
+    }
+  }
+  return name
+}
+
 export function buildMcpClientConfig(input: {
-  executable: string
+  nodeExecutable: string
   shim: string
   configDir: string
   platform: NodeJS.Platform
 }): McpClientConfig {
-  const { executable, shim, configDir, platform } = input
+  const { nodeExecutable, shim, configDir, platform } = input
   const quote = (value: string) => "'" + value.replaceAll("'", platform === 'win32' ? "''" : "'\\''") + "'"
   const connection: McpClientConfig['connection'] = {
     name: 'slidev-studio',
-    command: executable,
+    command: nodeExecutable,
     args: [shim],
-    env: { ELECTRON_RUN_AS_NODE: '1', SLIDEV_STUDIO_CONFIG_DIR: configDir }
+    env: { SLIDEV_STUDIO_CONFIG_DIR: configDir }
   }
   return {
     connection,
     claude: [
-      'claude mcp add --transport stdio -e ELECTRON_RUN_AS_NODE=1',
+      'claude mcp add --transport stdio',
       `-e ${quote(`SLIDEV_STUDIO_CONFIG_DIR=${configDir}`)} slidev-studio --`,
-      quote(executable),
+      quote(nodeExecutable),
       quote(shim)
     ].join(' '),
     codex: [

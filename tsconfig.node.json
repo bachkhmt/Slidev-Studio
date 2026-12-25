@@ -12,7 +12,8 @@
   },
   "include": [
     "electron.vite.config.*",
-    "electron/**/*"
+    "electron/**/*",
+    "scripts/template-check/**/*"
   ],
   "exclude": [
     "electron/templates/**/*"

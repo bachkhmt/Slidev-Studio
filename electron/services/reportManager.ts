@@ -1,11 +1,12 @@
 import path from 'path'
 import { randomUUID } from 'crypto'
 import fs from 'fs-extra'
-import { execa, type ExecaChildProcess } from 'execa'
+import { execa, type ExecaChildProcess, type Options } from 'execa'
 import { app } from 'electron'
 import treeKill from 'tree-kill'
-import type { ReportSnapshot } from '../../shared/reports'
+import type { ReportRenderer, ReportSnapshot } from '../../shared/reports'
 import { compilerRuntime } from './compilerRuntime'
+import { pandocArgs, pandocCommand } from './reportPandoc'
 import { canonicalPath } from '../utils/path'
 import { dataDir } from '../utils/dataDir'
 import { onTextData } from '../utils/textStream'
@@ -57,11 +58,26 @@ export async function readReportPdf(root: string, entry: string, reference = fal
   return new Uint8Array(data)
 }
 
+// TeX drops characters that the font lacks and still exits with 0; only its log mentions them.
+async function missingCharacters(log: string): Promise<string | undefined> {
+  const text = await fs.readFile(log, 'utf8').catch(() => '')
+  const missing = [...new Set([...text.matchAll(/Missing character: There is no (\S+)/g)].map((match) => match[1]))]
+  if (!missing.length) return undefined
+  const more = missing.length > 20 ? ` và ${missing.length - 20} ký tự khác` : ''
+  return `PDF bị thiếu ký tự vì font không hỗ trợ: ${missing.slice(0, 20).join(' ')}${more}. Hãy đổi font trong mẫu LaTeX rồi biên dịch lại.`
+}
+
 export class ReportManager {
   private snapshots = new Map<string, ReportSnapshot>()
   private jobs = new Map<
     string,
-    { child?: ExecaChildProcess; controller: AbortController; cancelled: boolean; done: Promise<ReportSnapshot> }
+    {
+      child?: ExecaChildProcess
+      controller: AbortController
+      cancelled: boolean
+      publishing: boolean
+      done: Promise<ReportSnapshot>
+    }
   >()
   private listeners = new Set<(snapshot: ReportSnapshot) => void>()
   subscribe(listener: (snapshot: ReportSnapshot) => void) {
@@ -86,36 +102,73 @@ export class ReportManager {
       `${path.basename(entry, path.extname(entry))}.pdf`
     )
   }
-  compile(id: string, root: string, entry: string): Promise<ReportSnapshot> {
+  compile(id: string, root: string, entry: string, renderer?: ReportRenderer): Promise<ReportSnapshot> {
     if (this.jobs.has(id))
       return Promise.reject(new Error('Báo cáo đang được biên dịch. Hãy chờ hoặc hủy tác vụ hiện tại.'))
     const job = {
       cancelled: false,
       controller: new AbortController(),
       child: undefined as ExecaChildProcess | undefined,
+      publishing: false,
       done: undefined as unknown as Promise<ReportSnapshot>
     }
     this.jobs.set(id, job)
-    this.publish(id, { state: 'compiling', error: undefined, logs: ['Đang chuẩn bị biên dịch báo cáo…'] })
+    this.publish(id, { state: 'compiling', error: undefined, warning: undefined, logs: ['Đang chuẩn bị biên dịch báo cáo…'] })
     job.done = (async () => {
       let temp: string | undefined
+      const run = async (command: string, args: string[], options: Options, failure: string) => {
+        const child = execa(command, args, { cwd: root, buffer: false, reject: false, windowsHide: true, ...options })
+        job.child = child
+        const log = (text: string) => {
+          const lines = text.replace(/\r/g, '').trim().split('\n').filter(Boolean)
+          if (lines.length) this.publish(id, { logs: [...this.status(id).logs, ...lines].slice(-300) })
+        }
+        onTextData(child.stdout, log)
+        onTextData(child.stderr, log)
+        try {
+          const result = await child
+          if (!job.cancelled && result.exitCode !== 0) {
+            const details = this.status(id).logs.filter((line) => /error:|^!|^l\.\d+/i.test(line)).slice(-4).join('\n')
+            throw new Error(details || failure)
+          }
+        } finally {
+          job.child = undefined
+        }
+      }
       try {
         const input = reportEntry(root, entry)
         const markdown = entry.toLowerCase().endsWith('.md')
+        const usePandoc = markdown && renderer === 'pandoc-latex'
         const buildDir = await reportBuildDir(root, markdown)
         temp = path.join(buildDir, `job-${randomUUID()}`)
         await fs.mkdir(temp)
         if (job.cancelled) return this.publish(id, { state: 'cancelled' })
-        if (markdown) {
+        const basename = path.basename(entry, path.extname(entry))
+        if (markdown && !usePandoc) {
           this.publish(id, { logs: ['Đang dàn trang Markdown và tạo PDF A4 bằng Electron…'] })
           const { markdownPdf } = await import('./markdownPdf')
           const bytes = await markdownPdf(root, input, temp, job.controller.signal)
-          await fs.writeFile(path.join(temp, `${path.basename(entry, path.extname(entry))}.pdf`), bytes)
+          await fs.writeFile(path.join(temp, `${basename}.pdf`), bytes)
         } else {
           const command = await compilerRuntime.command()
+          if (job.cancelled) return this.publish(id, { state: 'cancelled' })
           if (!command) throw new Error('Chưa có bộ biên dịch. Bấm “Cài bộ biên dịch” để thiết lập Tectonic.')
-          const child = execa(command, ['-X', 'compile', '--untrusted', '--keep-logs', '--outdir', temp, input], {
-            cwd: root,
+          let generated: string | undefined
+          if (usePandoc) {
+            const layout = reportEntry(root, 'layout.tex')
+            const [sourceStat, layoutStat] = await Promise.all([fs.stat(input), fs.stat(layout)])
+            if (!sourceStat.isFile() || !layoutStat.isFile() || sourceStat.size > 2 * 1024 * 1024 || layoutStat.size > 2 * 1024 * 1024)
+              throw new Error('Tệp Markdown hoặc layout.tex không hợp lệ hoặc lớn hơn 2 MB.')
+            const pandoc = await pandocCommand()
+            if (job.cancelled) return this.publish(id, { state: 'cancelled' })
+            generated = path.join(temp, 'report.tex')
+            this.publish(id, { logs: ['Đang chuyển Markdown sang LaTeX bằng Pandoc…'] })
+            await run(pandoc, pandocArgs(input, layout, generated), { stdin: 'ignore', timeout: 30000 },
+              'Pandoc chưa chuyển được báo cáo. Hãy xem nhật ký hoặc kiểm tra phiên bản Pandoc.')
+            if (job.cancelled) return this.publish(id, { state: 'cancelled' })
+          }
+          // Keep cwd on the report so TeX resolves paths for the logo, figures and bibliography.
+          await run(command, ['-X', 'compile', '--untrusted', '--keep-logs', '--outdir', temp, generated ? '-' : input], {
             env: {
               ...process.env,
               TECTONIC_UNTRUSTED_MODE: '1',
@@ -123,31 +176,12 @@ export class ReportManager {
                 (!app.isPackaged && process.env.NODE_ENV === 'test' && process.env.SLIDEV_STUDIO_TEST_TEX_CACHE) ||
                 path.join(dataDir(), 'latex-cache')
             },
-            buffer: false,
-            stdin: 'ignore',
-            reject: false,
-            timeout: 600000,
-            windowsHide: true
-          })
-          job.child = child
-          const log = (text: string) => {
-            const lines = text.replace(/\r/g, '').trim().split('\n').filter(Boolean)
-            if (lines.length) this.publish(id, { logs: [...this.status(id).logs, ...lines].slice(-300) })
-          }
-          onTextData(child.stdout, log)
-          onTextData(child.stderr, log)
-          const result = await child
-          if (job.cancelled) return this.publish(id, { state: 'cancelled' })
-          if (result.exitCode !== 0) {
-            const details = this.status(id)
-              .logs.filter((line) => /error:|^!|^l\.\d+/.test(line))
-              .slice(-4)
-              .join('\n')
-            throw new Error(details || 'Biên dịch không thành công. Xem nhật ký để tìm dòng cần sửa.')
-          }
+            ...(generated ? { input: fs.createReadStream(generated) } : { stdin: 'ignore' }),
+            timeout: 600000
+          }, 'Biên dịch không thành công. Xem nhật ký để tìm dòng cần sửa.')
         }
         if (job.cancelled) return this.publish(id, { state: 'cancelled' })
-        const source = path.join(temp, `${path.basename(entry, path.extname(entry))}.pdf`)
+        const source = path.join(temp, usePandoc ? 'texput.pdf' : `${basename}.pdf`)
         const stat = await fs.stat(source)
         if (stat.size < 5 || stat.size > 50 * 1024 * 1024) throw new Error('PDF đầu ra trống hoặc vượt giới hạn 50 MB.')
         const header = await fs.open(source, 'r')
@@ -158,12 +192,15 @@ export class ReportManager {
         } finally {
           await fs.close(header)
         }
+        const warning = await missingCharacters(source.replace(/\.pdf$/, '.log'))
         const output = await this.pdfPath(root, entry)
         // Do not follow a malicious destination symlink while replacing the old preview.
         if ((await fs.lstat(output).catch(() => undefined))?.isSymbolicLink())
           throw new Error('Đường dẫn PDF không hợp lệ.')
+        if (job.cancelled) return this.publish(id, { state: 'cancelled' })
+        job.publishing = true
         await fs.rename(source, output)
-        return this.publish(id, { state: 'ready', compiledAt: Date.now(), error: undefined })
+        return this.publish(id, { state: 'ready', compiledAt: Date.now(), error: undefined, warning })
       } catch (error: any) {
         return this.publish(
           id,
@@ -184,6 +221,10 @@ export class ReportManager {
   async cancel(id: string) {
     const job = this.jobs.get(id)
     if (!job) return
+    if (job.publishing) {
+      await job.done
+      return
+    }
     job.cancelled = true
     job.controller.abort()
     if (job.child?.pid) await new Promise<void>((resolve) => treeKill(job.child!.pid!, 'SIGKILL', () => resolve()))

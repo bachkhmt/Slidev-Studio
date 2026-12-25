@@ -62,6 +62,26 @@ export async function paginateMarkdownReport(): Promise<number> {
     }
   }
   const source = document.getElementById('report-source')!
+  for (const table of source.querySelectorAll<HTMLElement>('table')) {
+    const available = table.parentElement!.clientWidth
+    // Next to a long text column the browser squeezes short ones: keep those on one line.
+    table.style.cssText = 'width:max-content;max-width:none'
+    const headers = [...table.querySelectorAll('thead th')]
+    const short = headers.map((cell) => cell.getBoundingClientRect().width <= available / headers.length)
+    const wide = table.offsetWidth > available + 1
+    table.removeAttribute('style')
+    if (wide) {
+      const cells = [...table.querySelectorAll<HTMLTableCellElement>('th, td')].filter((cell) => short[cell.cellIndex])
+      cells.forEach((cell) => (cell.style.whiteSpace = 'nowrap'))
+      if (table.offsetWidth > available + 1) {
+        cells.forEach((cell) => (cell.style.whiteSpace = ''))
+        table.classList.add('fit')
+      }
+    }
+    // A caption may be wider than its table: let it use the whole text width.
+    const caption = table.querySelector<HTMLElement>('caption')
+    if (caption) caption.style.marginInline = `${Math.min(0, (table.offsetWidth - available) / 2)}px`
+  }
   // Size each unbreakable formula to its container before measuring page heights.
   for (const math of source.querySelectorAll<HTMLElement>('.katex-display > .katex')) {
     const container = math.closest<HTMLElement>('td, th, li') || source
@@ -169,6 +189,7 @@ export async function paginateMarkdownReport(): Promise<number> {
     if (paragraph) {
       const parts = splitParagraph(block)
       if (parts) {
+        parts[0].classList.add('continues')
         content.replaceChild(parts[0], block)
         newPage()
         blocks.unshift(parts[1])
@@ -179,6 +200,12 @@ export async function paginateMarkdownReport(): Promise<number> {
     if (block.tagName === 'TABLE') {
       const rows = [...block.querySelectorAll('tbody>tr')]
       if (rows.length > 1) {
+        // Both parts must keep the column widths of the whole table.
+        const cells = [...block.querySelectorAll<HTMLElement>('thead th')]
+        const widths = cells.map((cell) => cell.getBoundingClientRect().width)
+        block.style.width = `${block.getBoundingClientRect().width}px`
+        block.style.tableLayout = 'fixed'
+        cells.forEach((cell, index) => (cell.style.width = `${widths[index]}px`))
         const remainder = block.cloneNode(true) as HTMLElement
         remainder.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'))
         const remainderRows = [...remainder.querySelectorAll('tbody>tr')]
@@ -194,6 +221,7 @@ export async function paginateMarkdownReport(): Promise<number> {
         }
       }
       block.replaceChildren(...original.childNodes)
+      block.style.cssText = (original as HTMLElement).style.cssText
     }
     if (block.tagName === 'UL' || block.tagName === 'OL') {
       const rest = block.cloneNode(false) as HTMLElement
@@ -239,8 +267,16 @@ export async function paginateMarkdownReport(): Promise<number> {
     }
     if (content.children.length > 1) {
       block.remove()
+      // Headings go along with the block they introduce, unless they are all the page has.
+      const heading = (element: Element) => /^H[1-4]$/.test(element.tagName)
+      const moved = [block]
+      if ([...content.children].some((element) => !heading(element)))
+        while (heading(content.lastElementChild!)) {
+          moved.unshift(content.lastElementChild as HTMLElement)
+          content.lastElementChild!.remove()
+        }
       newPage()
-      blocks.unshift(block)
+      blocks.unshift(...moved)
       continue
     }
     throw new Error('Một khối nội dung quá cao cho trang A4. Hãy chia đoạn, bảng hoặc hình thành các phần nhỏ hơn.')
@@ -253,5 +289,13 @@ export async function paginateMarkdownReport(): Promise<number> {
     const target = document.getElementById(element.getAttribute('data-page-target') || '')
     element.textContent = target?.closest<HTMLElement>('.sheet')?.dataset.number || '1'
   })
+  // Leader dots, spaced as in LaTeX; bold section rows have none.
+  for (const dots of document.querySelectorAll<HTMLElement>('.toc-row:not(.toc-1) i')) {
+    dots.textContent = '.'
+    const range = document.createRange()
+    range.selectNodeContents(dots)
+    const step = range.getBoundingClientRect().width
+    dots.textContent = '.'.repeat(Math.max(0, Math.floor(dots.clientWidth / step) - 1))
+  }
   return document.querySelectorAll('.sheet').length
 }

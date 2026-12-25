@@ -96,6 +96,27 @@ function addMath(md: ReturnType<typeof MarkdownIt>) {
       })
 }
 
+// A closing row that is bold throughout is a total: it gets its own rule, like \\midrule in the LaTeX report.
+function markTotalRows(tokens: ReturnType<ReturnType<typeof MarkdownIt>['parse']>) {
+  let rows: number[] = []
+  tokens.forEach((token, index) => {
+    if (token.type === 'tbody_open') rows = []
+    else if (token.type === 'tr_open') rows.push(index)
+    else if (token.type === 'tbody_close' && rows.length > 1) {
+      const last = rows[rows.length - 1]
+      const cells = tokens.slice(last, index).filter((item) => item.type === 'inline' && item.content.trim())
+      const bold = cells.every((cell) => {
+        const parts = (cell.children || []).filter((child) => child.type !== 'text' || child.content)
+        return (
+          parts[0]?.type === 'strong_open' &&
+          parts.findIndex((child) => child.type === 'strong_close') === parts.length - 1
+        )
+      })
+      if (cells.length && bold) tokens[last].attrSet('class', 'total')
+    }
+  })
+}
+
 let mathStyle: string | undefined
 async function katexStyle(): Promise<string> {
   if (mathStyle) return mathStyle
@@ -145,7 +166,7 @@ export async function markdownReportHtml(root: string, source: string): Promise<
         const id = `table-${tables.length + 1}`
         tables.push({ id, title })
         token.type = 'report_table_caption'
-        token.content = `<p class="caption" id="${id}"><b>Table ${tables.length}:</b> ${md.renderInline(title)}</p>`
+        token.content = `<p class="caption" id="${id}"><b>Table</b> ${tables.length}: ${md.renderInline(title)}</p>`
         tokens.splice(index + 1, 2)
       } else if (inline.children?.length === 1 && inline.children[0].type === 'image') {
         const image = inline.children[0]
@@ -154,13 +175,14 @@ export async function markdownReportHtml(root: string, source: string): Promise<
         figures.push({ id, title })
         const data = await imageData(root, String(image.attrGet('src') || ''))
         token.type = 'report_figure'
-        token.content = `<figure id="${id}"><img src="${data}" alt="${escape(title)}"><figcaption><b>Figure ${figures.length}:</b> ${md.renderInline(title)}</figcaption></figure>`
+        token.content = `<figure id="${id}"><img src="${data}" alt="${escape(title)}"><figcaption><b>Figure</b> ${figures.length}: ${md.renderInline(title)}</figcaption></figure>`
         tokens.splice(index + 1, 2)
       }
     }
     for (const child of token.children || [])
       if (child.type === 'image') child.attrSet('src', await imageData(root, String(child.attrGet('src') || '')))
   }
+  markTotalRows(tokens)
   md.renderer.rules.report_table_caption = (items, index) => items[index].content
   md.renderer.rules.report_figure = (items, index) => items[index].content
   const content = md.renderer
@@ -175,19 +197,19 @@ export async function markdownReportHtml(root: string, source: string): Promise<
     items
       .map(
         (item, index) =>
-          `<div class="toc-row" style="padding-left:${Math.min(item.level || 1, 4) * 5 - 5}mm"><span>${numbered ? `${escape(item.number)} ` : `${index + 1} `}${md.renderInline(item.title)}</span><i></i><span data-page-target="${item.id}">1</span></div>`
+          `<div class="toc-row toc-${numbered ? item.level : 'list'}"><span class="toc-number">${numbered ? escape(item.number) : index + 1}</span><span class="toc-title">${md.renderInline(item.title)}</span><i></i><span data-page-target="${item.id}">1</span></div>`
       )
       .join('')
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'none'"><title>${escape(info.title || 'Report')}</title><style>${REPORT_CSS}${/report_math/.test(JSON.stringify(tokens)) ? await katexStyle() : ''}</style></head><body>
     <section class="sheet cover"><div class="cover-frame"></div><div class="cover-frame inner"></div>
-      <div class="institution">VIETNAM NATIONAL UNIVERSITY, HO CHI MINH CITY<br>HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY<br>FACULTY OF COMPUTER SCIENCE AND ENGINEERING</div>
+      <div class="institution"><div>VIETNAM NATIONAL UNIVERSITY, HO CHI MINH CITY</div><div>HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY</div><div>FACULTY OF COMPUTER SCIENCE AND ENGINEERING</div></div>
       <img class="logo" src="${logo}" alt="HCMUT">
       <div class="assignment">ASSIGNMENT ${escape(info.assignment || '[N]')}</div>
       <div class="course">${escape(info.course || '[Course Name]')} — ${escape(info.courseCode || '[Course Code]')}</div>
       <div class="topic">${escape(info.topic || '[Assignment Topic]')}</div>
       <div class="report-title">${escape(info.title || '[Report Title: Subtitle]')}</div>
       <div class="major">MAJOR: ${escape(info.major || 'COMPUTER SCIENCE')}</div>
-      <table class="cover-details"><tbody><tr><th>CLASS:</th><td>${escape(info.class || '[Class]')}</td></tr><tr><th>SUPERVISOR:</th><td>${escape(info.supervisor || '[Supervisor Name]')}</td></tr><tr><td colspan="2" class="separator">— o0o —</td></tr>${students.map((student, index) => `<tr><th>${index === 0 ? 'STUDENT:' : ''}</th><td>${escape(student.name)} <span class="student-id">${escape(student.id || '[ID]')}</span></td></tr>`).join('')}</tbody></table>
+      <table class="cover-details"><tbody><tr><th>CLASS:</th><td>${escape(info.class || '[Class]')}</td></tr><tr><th>SUPERVISOR:</th><td>${escape(info.supervisor || '[Supervisor Name]')}</td></tr><tr><td colspan="2" class="separator">— o0o —</td></tr>${students.map((student, index) => `<tr class="student"><th>${index === 0 ? 'STUDENT:' : ''}</th><td>${escape(student.name)} <span class="student-id">${escape(student.id || '[ID]')}</span></td></tr>`).join('')}</tbody></table>
       <div class="city">HO CHI MINH CITY, ${escape(info.date || '[Month Year]')}</div>
     </section>
     <section class="sheet contents" data-number="i"><div class="page-content"><h1>Contents</h1>${list(
@@ -199,17 +221,110 @@ export async function markdownReportHtml(root: string, source: string): Promise<
 }
 
 const REPORT_CSS = `
-@page{size:A4;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:white;color:black;font-family:"Times New Roman","Liberation Serif",serif;font-size:11pt;line-height:1.5}
-.sheet{width:210mm;height:297mm;position:relative;overflow:hidden;break-after:page}.sheet:last-child{break-after:auto}.page-content{position:absolute;left:30mm;right:20mm;top:20mm;bottom:30mm;overflow:hidden}
-footer{position:absolute;bottom:18mm;left:30mm;right:20mm;border-top:.3pt solid black;text-align:right;font-size:8pt;padding-top:3mm}h1{font-size:14pt;border-bottom:.4pt solid #ccc;margin:0 0 5mm;padding-bottom:2mm}h2{font-size:11pt;margin:6mm 0 2mm}h3{font-size:11pt;font-style:italic;margin:5mm 0 2mm}h4{font-size:11pt;margin:4mm 0 2mm}h1,h2,h3,h4{break-after:avoid}p{margin:0 0 3mm}table{border-collapse:collapse;margin:1mm auto 3mm;font-size:11pt;max-width:100%}th,td{padding:1mm 2mm;text-align:left}thead{border-top:1.2pt solid black;border-bottom:.6pt solid black}tbody{border-bottom:1.2pt solid black}tr{break-inside:avoid}.caption{text-align:center;margin:2mm 0 2mm}figure{margin:3mm 0 2mm;text-align:center;break-inside:avoid}figure img{max-width:100%;max-height:220mm;display:block;margin:0 auto}figcaption{margin-top:2mm}img{max-width:100%;max-height:220mm}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8f8f8;border-left:2pt solid #ccc;padding:3mm;font-size:9pt;line-height:1.3}code{font-family:Consolas,monospace;font-size:.9em}blockquote{border-left:2pt solid #ccc;margin:3mm 0;padding-left:4mm}a{color:#005faa;text-decoration:none}ul,ol{margin-top:2mm;margin-bottom:3mm}li{margin:1mm 0}hr{border:0;border-top:.4pt solid #bbb}.katex-display{margin:3mm 0;overflow:hidden}
-.cover-frame{position:absolute;left:30mm;right:20mm;top:15mm;bottom:15mm;border:4pt solid black}.cover-frame.inner{left:32mm;right:22mm;top:17mm;bottom:17mm;border-width:1.5pt}
-.institution{position:absolute;top:34mm;left:32mm;right:22mm;text-align:center;font-size:13pt;font-weight:bold;line-height:1.35}.logo{position:absolute;top:50mm;left:72.5mm;width:80mm;height:65mm;object-fit:contain}
-.assignment,.course,.topic,.report-title,.major,.city{position:absolute;left:35mm;right:25mm;text-align:center}.assignment{top:121mm;font-size:14pt;font-weight:bold}.course{top:130mm;font-size:16pt;font-weight:bold;text-transform:uppercase}.topic{top:140mm;font-size:14pt;font-weight:bold;text-transform:uppercase}
-.report-title{top:151mm;left:42mm;right:32mm;border-block:1.1pt solid black;padding:4mm 0;font-size:16pt;font-weight:bold;line-height:1.3}.major{top:179mm;font-size:12pt;font-weight:bold}.cover-details{position:absolute;top:193mm;left:44mm;width:136mm;margin:0;font-size:11pt;line-height:1.5}.cover-details tbody{border:0}.cover-details th{width:36mm;text-align:right;vertical-align:top}.cover-details td{padding-left:2mm}.cover-details .separator{text-align:center;font-weight:bold;padding-block:2mm}.student-id{margin-left:5mm}.city{bottom:19mm;font-size:11pt}
-.toc-row{display:flex;gap:2mm;align-items:baseline;margin:1.5mm 0;line-height:1.7}.toc-row i{flex:1;border-bottom:1px dotted #666}.lists h1{margin-top:5mm}.lists h1:first-child{margin-top:0}.lists h1:nth-of-type(2){margin-top:10mm}
-#report-source{position:absolute;left:-10000px;top:0;width:160mm;visibility:hidden}.body-page h1:not(:first-child){margin-top:6mm}.body-page .page-content>table{max-width:100%}
-.cover{display:flex;flex-direction:column;padding:32mm 28mm 23mm 38mm;gap:0;text-align:center}.cover .institution,.cover .logo,.cover .assignment,.cover .course,.cover .topic,.cover .report-title,.cover .major,.cover .cover-details,.cover .city{position:static;width:auto;height:auto;margin:0;flex-shrink:0}.cover .institution{font-size:12pt;line-height:1.35}.cover .logo{height:48mm;width:70mm;object-fit:contain;align-self:center;margin:4mm 0}.cover .assignment{font-size:14pt;margin:1mm 0}.cover .course{font-size:14pt;line-height:1.25;margin:1mm 0}.cover .topic{font-size:12pt;line-height:1.3;margin:1mm 0}.cover .report-title{font-size:16pt;line-height:1.25;padding:3mm 0;margin:3mm 3mm}.cover .major{font-size:11pt;margin:2mm 0}.cover .cover-details{font-size:10.5pt;line-height:1.4;align-self:center;margin:2mm 0}.cover .cover-details th{width:29mm}.cover .cover-details td{white-space:nowrap}.cover .city{margin-top:auto;padding-top:3mm;font-size:10pt}
-.toc-row>span:first-child{min-width:0;flex-shrink:1}.toc-row>span:last-child{flex-shrink:0}.toc-row i{min-width:4mm}.page-content table{width:100%;table-layout:fixed;overflow-wrap:anywhere}.page-content table.wide-table{font-size:9pt;line-height:1.4}.page-content table.wide-table th,.page-content table.wide-table td{padding:1mm}.page-content table .katex{font-size:1em}.page-content caption{font-size:11pt;line-height:1.5;margin-bottom:2mm}.page-content .katex-display{overflow:visible}
+/* Sizes and spacing follow the original LaTeX report: 10.91pt text on a 20.32pt line, A4 with 30/20/20/30mm margins. */
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:white;color:black;font-family:"Times New Roman","Liberation Serif",serif;font-size:10.91pt;line-height:20.32pt}
+.sheet{width:210mm;height:297mm;position:relative;overflow:hidden;break-after:page}
+.sheet:last-child{break-after:auto}
+.page-content{position:absolute;left:30mm;right:20mm;top:20mm;bottom:30mm;padding-top:.45pt;overflow:hidden}
+.page-content>:first-child{margin-top:0!important}
+footer{position:absolute;top:775.75pt;left:30mm;right:20mm;padding-top:2.3pt;text-align:right;font-size:7.97pt;line-height:12pt}
+/* Contents pages sit 28pt lower than the report body, as in LaTeX. */
+.contents .page-content,.lists .page-content{top:84.58pt;bottom:57.1pt}
+.contents footer,.lists footer{top:803.65pt}
+/* A border is at least one printer pixel; scaled boxes give the thinner LaTeX rules. */
+h1::after,footer::before,.report-title::before,.report-title::after{content:"";position:absolute;left:0;right:0;height:4px;background:black;transform-origin:top}
+h1::after{bottom:-4px;margin-bottom:.4pt;background:#c8c8c8;transform:scaleY(.167)}
+footer::before{top:0;transform:scaleY(.167)}
+
+h1,h2,h3,h4{font-size:10.91pt;margin:11.96pt 0 3.99pt;break-after:avoid}
+h1{position:relative;font-size:11.96pt;margin:18.18pt 0 0;padding-bottom:.55pt}
+h3{font-style:italic;margin:9.96pt 0 1.99pt}
+h4{margin:9.96pt 0 1.99pt}
+h1+h2,h1+h3,h1+h4{margin-top:6.37pt}
+h2+h3,h2+h4,h3+h4{margin-top:0}
+h1>span:first-child,h2>span:first-child,h3>span:first-child,h4>span:first-child{margin-right:.445em}
+p{margin:0 0 6.77pt}
+p,li{text-align:justify}
+p.continues{text-align-last:justify}
+p:has(+table>caption),ul:has(+table>caption),ol:has(+table>caption){margin-bottom:1.49pt}
+p:has(+figure),ul:has(+figure),ol:has(+figure){margin-bottom:4.6pt}
+ul,ol{margin:0 0 6.77pt;padding-left:27.3pt}
+li{margin:0 0 6.77pt}
+li>ul,li>ol{margin-top:6.77pt}
 .continued-item::marker{content:""}
-.page-content p,.page-content li{overflow-wrap:anywhere}.page-content table:not(.wide-table) th:first-child:nth-last-child(2){width:35%}
+blockquote{border-left:2pt solid #c8c8c8;margin:0 0 6.77pt;padding-left:10pt}
+hr{border:0;border-top:.4pt solid #c8c8c8}
+a{color:#005faa;text-decoration:none}
+code{font-family:Consolas,Menlo,monospace;font-size:.9em}
+pre{margin:6.42pt 0 12.3pt;padding:0 6pt;border-left:2.5pt solid #c8c8c8;background:#f8f8f8;font-size:8.97pt;line-height:16.44pt;white-space:pre-wrap;overflow-wrap:anywhere}
+pre code{font-size:inherit}
+img{max-width:100%;max-height:220mm}
+body .katex{font-size:1.05em}
+.katex-display{margin:3mm 0;overflow:visible}
+.page-content p,.page-content li{overflow-wrap:anywhere}
+
+/* Tables keep their natural width, centred, with booktabs rules. The paginator adds .fit when one is too wide. */
+table{border-collapse:separate;border-spacing:0;margin:1.49pt auto 13.15pt;max-width:100%;line-height:13.54pt;overflow-wrap:break-word}
+h1+table:not(:has(>caption)),h2+table:not(:has(>caption)),h3+table:not(:has(>caption)),h4+table:not(:has(>caption)){margin-top:6.77pt}
+th,td{padding:0 5.98pt;text-align:left;vertical-align:baseline}
+thead th{padding-top:2.14pt;padding-bottom:2.75pt;border-top:.75pt solid black;border-bottom:.75pt solid black}
+tbody tr:first-child td{padding-top:1.98pt}
+tbody tr:has(+tr.total) td{padding-bottom:2.76pt}
+tbody tr.total td{padding-top:1.98pt;border-top:.75pt solid black}
+tbody tr.total td:first-child{text-align:left!important}
+tbody tr:last-child td{padding-bottom:2.91pt;border-bottom:.75pt solid black}
+tr{break-inside:avoid}
+caption{padding-bottom:7.54pt;line-height:20.32pt;text-align:center}
+table.wide-table{font-size:9pt;line-height:12pt}
+table.wide-table caption{font-size:10.91pt}
+table.wide-table th,table.wide-table td{padding-left:3pt;padding-right:3pt}
+table.fit{width:100%;table-layout:fixed;overflow-wrap:anywhere}
+body table .katex{font-size:1em}
+figure{margin:4.6pt 0 20.8pt;text-align:center;break-inside:avoid}
+figure img{display:block;margin:0 auto}
+figcaption{margin-top:5.6pt}
+.caption{text-align:center;margin:1.49pt 0 7.54pt}
+
+/* Contents: a number column per level, then the title, dots and the page number. */
+.toc-row{display:flex;align-items:baseline}
+.toc-row>*{flex-shrink:0}
+.toc-row .toc-title{min-width:0;flex-shrink:1}
+.toc-row i{flex:1 1 12pt;min-width:12pt;overflow:hidden;font-style:normal;white-space:nowrap;text-align:right;letter-spacing:5.45pt}
+.toc-row>span:last-child{min-width:16.9pt;text-align:right}
+.toc-1{margin-top:10.91pt;font-weight:bold}
+h1+.toc-1{margin-top:3.8pt}
+.toc-2,.toc-list{padding-left:16.36pt}
+.toc-3{padding-left:41.45pt}
+.toc-number{min-width:25.09pt}
+.toc-1 .toc-number{min-width:16.36pt}
+.toc-3 .toc-number{min-width:34.91pt}
+h1+.toc-list{margin-top:-.4pt}
+#report-source{position:absolute;left:-10000px;top:0;width:160mm;visibility:hidden}
+
+/* Cover. Only the logo gives way when a long title or many students need the room. */
+.cover-frame{position:absolute;left:83.04pt;right:54.69pt;top:40.52pt;bottom:40.52pt;border:4pt solid black}
+.cover-frame.inner{left:89.96pt;right:61.61pt;top:47.43pt;bottom:47.43pt;border-width:1.5pt}
+.cover{display:flex;flex-direction:column;padding:96.53pt 20mm 50.66pt 30mm;text-align:center;font-weight:bold}
+.cover>*{flex-shrink:0;margin-left:10pt;margin-right:10pt}
+.cover .cover-frame{margin:0}
+.institution{font-size:12.95pt;line-height:22.32pt}
+.institution>:first-child{margin-bottom:3.58pt}
+.cover .logo{flex:0 1 160.38pt;min-height:60pt;width:226.77pt;object-fit:contain;align-self:center;margin:1.14pt 0 10.09pt}
+.assignment,.topic{font-size:14.35pt;line-height:24.31pt}
+.course{font-size:17.22pt;line-height:24.31pt;margin-top:-.97pt;margin-bottom:.97pt}
+.course,.topic{text-transform:uppercase}
+.cover .report-title{position:relative;margin:18.66pt 34.01pt 21.41pt;padding:11.46pt 0 19.95pt;font-size:17.22pt;line-height:20.32pt}
+.report-title::before{top:0;transform:scaleY(.377)}
+.report-title::after{top:100%;margin-top:-1.13pt;transform:scaleY(.377)}
+.major{font-size:11.96pt}
+.cover .cover-details{align-self:center;margin:17.35pt 0 0;line-height:20.32pt;font-weight:normal}
+.cover .cover-details th,.cover .cover-details td{padding:0 5.98pt 6pt;border:0;white-space:nowrap}
+.cover .cover-details th{text-align:right}
+.cover .cover-details .separator{text-align:center;font-weight:bold}
+.cover .cover-details .student th,.cover .cover-details .student td{padding-bottom:2pt}
+.cover .cover-details tr:last-child th,.cover .cover-details tr:last-child td{padding-bottom:0}
+.student-id{margin-left:13.45pt}
+.city{margin-top:auto;padding-top:6pt;font-weight:normal}
 `

@@ -19,11 +19,13 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
   const tab = props.openTabs.find((item) => item.project.id === props.activeTabId) || props.openTabs[0]
   const { project } = tab
   const isMarkdown = project.kind === 'markdown-report'
+  const usesPandoc = isMarkdown && project.reportRenderer === 'pandoc-latex'
+  const needsTectonic = !isMarkdown || usesPandoc
   const { settings, effectiveThemeId } = useSettings()
   const [tree, setTree] = useState<FileNode[]>([])
   const [snapshot, setSnapshot] = useState<ReportSnapshot>({ projectId: project.id, state: 'idle', logs: [] })
-  const [compiler, setCompiler] = useState<CompilerInfo>({ available: isMarkdown })
-  const [checking, setChecking] = useState(!isMarkdown)
+  const [compiler, setCompiler] = useState<CompilerInfo>({ available: !needsTectonic })
+  const [checking, setChecking] = useState(needsTectonic)
   const [installing, setInstalling] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
   const [pdf, setPdf] = useState<Uint8Array | null>(null)
@@ -31,7 +33,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
   const [consoleOpen, setConsoleOpen] = useState(false)
-  const [autoCompile, setAutoCompile] = useState(isMarkdown)
+  const [autoCompile, setAutoCompile] = useState(isMarkdown && !usesPandoc)
   const initialPreview = useRef(false)
   const mounted = useRef(true)
   const action = useRef(false)
@@ -60,7 +62,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
       .catch((error) => {
         if (mounted.current) setActionError(error.message)
       })
-    if (!isMarkdown) void api.reports
+    if (needsTectonic) void api.reports
       .compiler()
       .then((info) => {
         if (mounted.current) setCompiler(info)
@@ -78,7 +80,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
       mounted.current = false
       unsubscribe()
     }
-  }, [project.id, refreshTree, isMarkdown])
+  }, [project.id, refreshTree, needsTectonic])
   useEffect(() => {
     let active = true
     void (async () => {
@@ -106,7 +108,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
       setMessage('')
       try {
         if (flush) await documents.flushProject(project.path)
-        const state = await api.reports.compile(project.id, tab.activeEntryFile)
+        const state = await api.reports.compile(project.id, tab.activeEntryFile, !flush)
         if (mounted.current) {
           setSnapshot(state)
           if (state.state === 'error') setConsoleOpen(true)
@@ -123,13 +125,14 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
     [project.id, project.path, tab.activeEntryFile]
   )
   useEffect(() => {
-    if (!isMarkdown || props.visible === false || activeDocument.loading || initialPreview.current) return
+    if (!isMarkdown || usesPandoc || props.visible === false || activeDocument.loading || initialPreview.current) return
     initialPreview.current = true
     void compile(false)
-  }, [isMarkdown, props.visible, activeDocument.loading, compile])
+  }, [isMarkdown, usesPandoc, props.visible, activeDocument.loading, compile])
   useEffect(() => {
     if (
       props.visible === false ||
+      usesPandoc ||
       !autoCompile ||
       busy ||
       !compiler.available ||
@@ -145,7 +148,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
       void compile(false)
     }, isMarkdown ? 250 : 1200)
     return () => clearTimeout(timer)
-  }, [props.visible, autoCompile, busy, compiler.available, activeDocument, tab.activeFilePath, compile, isMarkdown])
+  }, [props.visible, usesPandoc, autoCompile, busy, compiler.available, activeDocument, tab.activeFilePath, compile, isMarkdown])
   const install = async () => {
     setInstalling(true)
     setActionError('')
@@ -153,7 +156,9 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
       const info = await api.reports.installCompiler()
       if (mounted.current) {
         setCompiler(info)
-        setMessage('Đã cài bộ biên dịch. Bấm Lưu & biên dịch để tạo PDF của bạn.')
+        setMessage(isMarkdown
+          ? 'Đã cài Tectonic. Bấm Lưu & cập nhật PDF để tạo bản mới.'
+          : 'Đã cài bộ biên dịch. Bấm Lưu & biên dịch để tạo PDF của bạn.')
       }
     } catch (error: any) {
       if (mounted.current) setActionError(error.message)
@@ -197,10 +202,10 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
           <span className="text-slate-400">Báo cáo {isMarkdown ? 'Markdown' : 'LaTeX'} · {tab.activeEntryFile} · A4 / PDF</span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-slate-300">
+          {!usesPandoc && <label className="flex items-center gap-2 text-slate-300">
             <input type="checkbox" checked={autoCompile} onChange={(event) => setAutoCompile(event.target.checked)} />
             {isMarkdown ? 'Tự cập nhật khi lưu' : 'Biên dịch khi lưu'}
-          </label>
+          </label>}
           <button
             disabled={busy || installing || !compiler.available}
             onClick={() => void compile()}
@@ -234,7 +239,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
           </button>
         </div>
       </header>
-      {!isMarkdown && !checking && !compiler.available && (
+      {needsTectonic && !checking && !compiler.available && (
         <div className="flex items-center justify-between gap-3 border-b border-blue-800 bg-blue-950/40 px-4 py-3 text-xs text-blue-100">
           <p>
             Cài bộ biên dịch một lần để tạo PDF. Lần đầu biên dịch cần mạng để tải gói LaTeX; các lần sau dùng lại bộ
@@ -258,6 +263,11 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
           {actionError || snapshot.error}
         </div>
       )}
+      {snapshot.warning && (
+        <div role="status" className="border-b border-amber-800 bg-amber-950/40 px-4 py-2 text-xs text-amber-200">
+          {snapshot.warning}
+        </div>
+      )}
       {message && (
         <div role="status" className="border-b border-slate-700 px-4 py-2 text-xs text-emerald-300 break-all">
           {message}
@@ -266,7 +276,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
       <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2 text-xs text-slate-400">
         <span>
           {reference
-            ? (isMarkdown ? 'Đang tạo bản PDF từ main.md…' : 'Bản xem trước của template. Biên dịch để cập nhật nội dung bạn đã sửa.')
+            ? (isMarkdown && !usesPandoc ? 'Đang tạo bản PDF từ main.md…' : 'Bản xem trước của template. Biên dịch để cập nhật nội dung bạn đã sửa.')
             : snapshot.state === 'compiling'
               ? 'Đang biên dịch; giữ PDF thành công gần nhất.'
               : snapshot.state === 'error' || snapshot.state === 'cancelled'

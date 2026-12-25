@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { canonicalPath, samePath } from '../utils/path'
 import { readPrefix } from '../utils/readPrefix'
 import type { ProjectItem, StoreData } from './projectStore'
+import { BK_STYLE2_MARKDOWN } from '../../shared/reports'
 export class ProjectRegistry {
   constructor(
     private readData: () => StoreData,
@@ -74,6 +75,7 @@ export class ProjectRegistry {
     project.path = canonicalPath(folder)
     project.entryFiles = validation.entryFiles
     project.kind = validation.kind || 'slidev'
+    project.reportRenderer = validation.reportRenderer
     project.missing = false
     this.save()
     return project
@@ -81,7 +83,13 @@ export class ProjectRegistry {
 
   public async validateSlidevFolder(
     folderPath: string
-  ): Promise<{ valid: boolean; entryFiles: string[]; kind?: ProjectItem['kind']; reason?: string }> {
+  ): Promise<{
+    valid: boolean
+    entryFiles: string[]
+    kind?: ProjectItem['kind']
+    reportRenderer?: ProjectItem['reportRenderer']
+    reason?: string
+  }> {
     if (!fs.existsSync(folderPath)) {
       return { valid: false, entryFiles: [], reason: 'Thư mục không tồn tại' }
     }
@@ -105,7 +113,14 @@ export class ProjectRegistry {
         )
           throw new Error('invalid')
         if (!(await fs.stat(path.join(folderPath, manifest.mainFile))).isFile()) throw new Error('missing')
-        return { valid: true, entryFiles: [manifest.mainFile], kind: manifest.kind }
+        return {
+          valid: true,
+          entryFiles: [manifest.mainFile],
+          kind: manifest.kind,
+          ...(manifest.kind === 'markdown-report' && manifest.templateId === BK_STYLE2_MARKDOWN
+            ? { reportRenderer: 'pandoc-latex' }
+            : {})
+        }
       } catch {
         return { valid: false, entryFiles: [], reason: 'studio-report.json hoặc file LaTeX chính không hợp lệ.' }
       }
@@ -211,6 +226,7 @@ export class ProjectRegistry {
       const previous = existingEntries.filter((file) => discovered.has(file))
       existing.entryFiles = [...previous, ...validation.entryFiles.filter((file) => !previous.includes(file))]
       existing.kind = validation.kind || 'slidev'
+      existing.reportRenderer = validation.reportRenderer
       this.save()
       return existing
     }
@@ -219,6 +235,7 @@ export class ProjectRegistry {
     const newProject: ProjectItem = {
       id: uuidv4(),
       kind: validation.kind || 'slidev',
+      reportRenderer: validation.reportRenderer,
       name: folderName,
       path: resolvedPath,
       entryFiles: validation.entryFiles,

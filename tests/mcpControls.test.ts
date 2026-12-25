@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMcpController } from '../electron/mcp/controller'
-import { buildMcpClientConfig } from '../electron/mcp/clientConfig'
+import { buildMcpClientConfig, findMcpNode } from '../electron/mcp/clientConfig'
 import { startMcpRuntime } from '../electron/mcp/runtime'
 
 describe('MCP Settings controls', () => {
@@ -88,15 +88,24 @@ describe('MCP Settings controls', () => {
   })
 })
 
+it('resolves Node from absolute PATH entries and never falls back to Electron', async () => {
+  const name = process.platform === 'win32' ? 'node.exe' : 'node'
+  const dir = path.dirname(process.execPath)
+  expect(await findMcpNode(['.', dir].join(path.delimiter))).toBe(path.join(dir, name))
+  expect(await findMcpNode('')).toBe(name)
+})
+
 it('builds stdio configs with escaped paths and no port or token', () => {
   const config = buildMcpClientConfig({
-    executable: "/Applications/Studio's App",
+    nodeExecutable: "/Users/Studio's App/bin/node",
     shim: '/Applications/Studio App/resources/mcp/shim.cjs',
     configDir: '/Users/test/.slidev-studio',
     platform: 'darwin'
   })
   expect(config.claude).toContain("Studio'\\''s App")
-  expect(config.claude).toContain('ELECTRON_RUN_AS_NODE=1')
+  expect(config.connection.command).toBe("/Users/Studio's App/bin/node")
+  expect(config.codex).toContain(`command = "/Users/Studio's App/bin/node"`)
+  expect(JSON.stringify(config)).not.toContain('ELECTRON_RUN_AS_NODE')
   expect(config.codex).toContain('[mcp_servers.slidev-studio]')
   expect(config.codex).toContain('args = ["/Applications/Studio App/resources/mcp/shim.cjs"]')
   expect(config.codex).toContain('SLIDEV_STUDIO_CONFIG_DIR = "/Users/test/.slidev-studio"')

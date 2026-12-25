@@ -190,6 +190,7 @@ Monaco và các worker được đóng gói cùng ứng dụng để editor ho�
 | `npm test`                     | Chạy unit test và component test                          |
 | `npm run test:desktop:prepare` | Cài runtime Slidev dùng cho kiểm thử                      |
 | `npm run test:report:prepare`  | Chuẩn bị Tectonic và cache TeX cho ca LaTeX sau khi build |
+| `npm run check:templates`      | So mẫu báo cáo DL với PDF gốc, ghi báo cáo HTML có ảnh    |
 | `npm run test:e2e`             | Build và chạy kiểm thử trên Electron                      |
 | `npm run test:export`          | Kiểm thử xuất PDF, PPTX và web                            |
 | `npm run test:benchmark`       | Đo hiệu năng desktop                                      |

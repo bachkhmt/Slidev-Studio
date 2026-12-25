@@ -6,11 +6,15 @@ import { reportManager, readReportPdf } from '../services/reportManager'
 import { compilerRuntime } from '../services/compilerRuntime'
 import { samePath } from '../utils/path'
 
-function rootFor(id: string, entry?: string) {
+function projectFor(id: string, entry?: string) {
   const project = projectStore.getProject(id)
   if (!project || (project.kind !== 'latex' && project.kind !== 'markdown-report')) throw new Error('Dự án báo cáo chưa được đăng ký.')
   if (entry && !project.entryFiles.includes(entry)) throw new Error('File chính chưa được đăng ký trong báo cáo.')
-  return project.path
+  return project
+}
+
+function rootFor(id: string, entry?: string) {
+  return projectFor(id, entry).path
 }
 
 export function registerReportsIpc() {
@@ -28,7 +32,12 @@ export function registerReportsIpc() {
     rootFor(id)
     return reportManager.status(id)
   })
-  handle('reports:compile', (_event, id: string, entry: string) => reportManager.compile(id, rootFor(id, entry), entry))
+  handle('reports:compile', (_event, id: string, entry: string, automatic = false) => {
+    const project = projectFor(id, entry)
+    // Pandoc reports can contain raw TeX. Compile them only after an explicit action.
+    if (project.reportRenderer === 'pandoc-latex' && automatic) return reportManager.status(id)
+    return reportManager.compile(id, project.path, entry, project.reportRenderer)
+  })
   handle('reports:cancel', (_event, id: string) => {
     rootFor(id)
     return reportManager.cancel(id)
