@@ -35,4 +35,4 @@ Table: [Sample table caption.]
 | 1 | [Name] | [value] | [value] |
 | **Total** | | **[value]** | **[value]** |
 
-![Sample figure caption.](image/figure-placeholder.svg)
+![[Sample figure caption.]](image/figure-placeholder.svg)

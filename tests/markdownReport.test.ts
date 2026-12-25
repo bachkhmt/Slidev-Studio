@@ -18,8 +18,8 @@ describe('Markdown report renderer', () => {
     expect(html).toContain('Contents')
     expect(html).toContain('List of Figures')
     expect(html).toContain('List of Tables')
-    expect(html).toContain('<b>Table 1:</b>')
-    expect(html).toContain('<b>Figure 1:</b>')
+    expect(html).toContain('<b>Table</b> 1:')
+    expect(html).toContain('<b>Figure</b> 1:')
     expect(html).toContain('<span>1.1.1.</span>')
     expect(html).toContain('data:image/png;base64,')
     expect(html).not.toContain('<script')
@@ -37,6 +37,20 @@ describe('Markdown report renderer', () => {
     for (const image of ['../private.png', 'https://example.com/private.png'])
       await expect(markdownReportHtml(root, `---\ntitle: Test\n---\n![Image](${image})`)).rejects.toThrow(/Ảnh báo cáo/)
   })
+  it('marks a final row that is bold throughout as the total row', async () => {
+    const table = (rows: string) => markdownReportHtml(root, `---\ntitle: T\n---\n| A | B |\n|:-:|--:|\n${rows}\n`)
+    expect(await table('| 1 | 2 |\n| **Total** | **3** |')).toMatch(/<tr class="total">\s*<td[^>]*><strong>Total/)
+    expect(await table('| 1 | 2 |\n| **Total** | |')).toContain('<tr class="total">')
+    // Not totals: partly bold, bold but not last, and the only row.
+    expect(await table('| 1 | 2 |\n| **Total** | 3 |')).not.toContain('class="total"')
+    expect(await table('| **1** | **2** |\n| 3 | 4 |')).not.toContain('class="total"')
+    expect(await table('| **1** | **2** |')).not.toContain('class="total"')
+  })
+  it('keeps contents numbers in their own column for each heading level', async () => {
+    const html = await markdownReportHtml(root, '---\ntitle: T\n---\n# One\n\n## Two\n\n### Three\n')
+    for (const [level, number, title] of [[1, '1', 'One'], [2, '1.1', 'Two'], [3, '1.1.1', 'Three']])
+      expect(html).toContain(`<div class="toc-row toc-${level}"><span class="toc-number">${number}</span><span class="toc-title">${title}</span>`)
+  })
   it('rejects malformed report metadata while preserving plain text with colons', () => {
     expect(() => parseMarkdownReport('---\ntitle: [\n---\n')).toThrow()
     expect(parseMarkdownReport('---\ntitle: Report\n---\nNote: normal prose').body).toContain('Note: normal prose')
@@ -47,6 +61,6 @@ describe('Markdown report renderer', () => {
       '---\ntitle: Report\n---\nTable: Scores $x^2$\n\n| A | B | C | D | E |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |\n\n![Shape $x^2$](image/hcmut.png)'
     )
     expect(html).toMatch(/<table class="wide-table"><caption id="table-1">/)
-    expect(html).toMatch(/<figcaption><b>Figure 1:<\/b> Shape <span class="katex">/)
+    expect(html).toMatch(/<figcaption><b>Figure<\/b> 1: Shape <span class="katex">/)
   })
 })
