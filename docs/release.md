@@ -25,3 +25,14 @@ các guard; guest bắt đầu bằng about:blank rồi host đăng ký đúng o
 fix-path chỉ chạy ở main. Preload cửa sổ chính dùng ipcRenderer/contextBridge/webFrame,
 không cần Node fs; đang giữ sandbox:false để tránh đổi đồng thời mô hình preload.
 Có thể đánh giá sandbox:true trong một lượt runtime test riêng.
+
+## Phát hành bộ cài qua GitHub
+
+1. Tăng `version` trong `package.json` (và lockfile bằng `npm version <x.y.z> --no-git-tag-version`), rồi merge vào `main`.
+2. Gắn tag trùng phiên bản và đẩy lên: `git tag v<x.y.z>` rồi `git push origin v<x.y.z>`.
+3. Workflow `release.yml` build `.dmg` (arm64, x64), `.exe` (x64) và `.AppImage` (x64), rồi tạo release **nháp**.
+4. Tải thử bộ cài trên máy sạch, sau đó bấm **Publish release** trên GitHub.
+
+Các bộ cài này không ký bằng chứng chỉ (macOS chỉ ký ad-hoc qua `scripts/adhoc-sign.cjs`). Bản ký và
+notarize vẫn dùng `electron-builder.release.yml` như trên. Pull request sửa phần đóng gói cũng chạy
+workflow để build thử, nhưng không tạo release.

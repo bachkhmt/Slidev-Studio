@@ -51,6 +51,11 @@
 - **Tùy chọn:** **Pandoc** nếu dùng mẫu `BK_style2_md` (còn **Tectonic** cho LaTeX có thể cài trực tiếp trong app)
 
 > **Dùng ngay không cần build:** Tải bộ cài mới nhất tại [GitHub Releases](https://github.com/bachkhmt/Slidev-Studio/releases). Máy vẫn cần có Node.js & npm để chạy dev server cho dự án Slidev.
+>
+> Bộ cài chưa được ký bằng chứng chỉ, nên lần mở đầu hệ điều hành sẽ cảnh báo:
+> - **macOS** (`-arm64.dmg` cho chip Apple, `-x64.dmg` cho Intel): kéo app vào Applications, mở một lần, rồi vào **System Settings → Privacy & Security → Open Anyway**.
+> - **Windows** (`.exe`): ở hộp SmartScreen chọn **More info → Run anyway**.
+> - **Linux** (`.AppImage`): chạy `chmod +x` cho tệp rồi mở.
 
 ### 2. Setup môi trường phát triển
 
