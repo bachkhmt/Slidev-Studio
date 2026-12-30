@@ -24,6 +24,7 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
   callbacks.current = props
   const failures = useRef(0)
   const refreshing = useRef(false)
+  const pendingRefresh = useRef(false)
   const opRef = useRef(false)
   const mountedRef = useRef(true)
   const update = useCallback((s: CollabStatus | null) => {
@@ -32,7 +33,11 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
     callbacks.current.onStatus(s)
   }, [])
   const refresh = useCallback(async () => {
-    if (opRef.current || refreshing.current) return
+    if (opRef.current) return
+    if (refreshing.current) {
+      pendingRefresh.current = true
+      return
+    }
     refreshing.current = true
     try {
       const next = await api.collab.inspect(props.projectId)
@@ -46,6 +51,10 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
       if (mountedRef.current) setError((e as Error).message)
     } finally {
       refreshing.current = false
+      if (pendingRefresh.current && mountedRef.current && !opRef.current) {
+        pendingRefresh.current = false
+        void refresh()
+      }
     }
   }, [props.projectId, update])
   useEffect(() => {
@@ -69,7 +78,8 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       mountedRef.current = false
-      clearInterval(timer)
+      clearTimeout(timer)
+      if (opRef.current) callbacks.current.onBusy(false)
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
@@ -89,10 +99,8 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
       if (mountedRef.current) setError((e as Error).message)
     } finally {
       opRef.current = false
-      if (mountedRef.current) {
-        setBusy(false)
-        callbacks.current.onBusy(false)
-      }
+      callbacks.current.onBusy(false)
+      if (mountedRef.current) setBusy(false)
     }
   }
   if (!status && !error) return null
@@ -155,8 +163,9 @@ export function CollaborationBar(props: Props): React.ReactElement | null {
               disabled={busy || !active || status.merging}
               onClick={() =>
                 void action(async () => {
-                  update(await api.collab.sync(props.projectId))
-                  setMessage('Đã lấy bản mới từ nhóm.')
+                  const next = await api.collab.sync(props.projectId)
+                  update(next)
+                  if (!next.merging) setMessage('Đã lấy bản mới từ nhóm.')
                 }, true)
               }
             >

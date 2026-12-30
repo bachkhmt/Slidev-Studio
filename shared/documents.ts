@@ -28,4 +28,6 @@ export interface DocumentSnapshot {
   guard?: { line: number; reason: string }
   /** Set when the file changed on disk while this snapshot had unsaved edits. */
   conflict?: { detectedAt: number }
+  /** Incremented whenever a clean document is reloaded with changed content from disk. */
+  diskVersion?: number
 }

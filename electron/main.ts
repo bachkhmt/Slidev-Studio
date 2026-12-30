@@ -2,18 +2,11 @@ import { taskRegistry } from './services/taskRegistry'
 import { hasSingleInstanceLock } from './singleInstanceLock'
 import { app, BrowserWindow, shell, nativeTheme, ipcMain, webContents, safeStorage } from 'electron'
 import path from 'path'
-import fs from 'fs'
 import os from 'os'
 import fixPath from 'fix-path'
 import { diag, configureDiagnostics, flushDiagnostics } from './utils/diag'
 import { resolvePreloadPath } from './utils/preloadPath'
 import { registerCloseCoordinator } from './services/closeCoordinator'
-
-// Allow isolated developer/runtime checks without sharing the normal app profile.
-if (process.env.SLIDEV_STUDIO_USER_DATA_DIR) {
-  fs.mkdirSync(process.env.SLIDEV_STUDIO_USER_DATA_DIR, { recursive: true })
-  app.setPath('userData', process.env.SLIDEV_STUDIO_USER_DATA_DIR)
-}
 
 // Fix PATH for GUI launch on macOS
 fixPath()
@@ -75,6 +68,8 @@ function openExternalHttpUrl(value: string): void {
     diag('blocked-webview-navigation', { url: value, protocol: 'invalid' })
   }
 }
+
+ipcMain.handle('window:isFullscreen', () => mainWindow?.isFullScreen() ?? false)
 
 const previewOrigins = new Map<number, string>()
 ipcMain.handle('preview:registerGuest', (event, input: { webContentsId: number; url: string }) => {
@@ -157,6 +152,12 @@ function createWindow(): void {
     title: 'Slidev Studio',
     icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../build/icon.png'),
     backgroundColor: appBackgroundColor(),
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 16, y: 14 }
+        }
+      : {}),
     show: false,
     autoHideMenuBar: false,
     webPreferences: {
@@ -168,11 +169,23 @@ function createWindow(): void {
     }
   })
 
+  const notifyFullscreen = (isFullscreen: boolean) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:fullscreen', isFullscreen)
+    }
+  }
+  mainWindow.on('enter-full-screen', () => notifyFullscreen(true))
+  mainWindow.on('leave-full-screen', () => notifyFullscreen(false))
+
   processManager?.registerWindow(mainWindow)
   closeCoordinator.attach(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
   })
 
   // Open external links in default browser
@@ -247,7 +260,7 @@ void app.whenReady().then(async () => {
     import('./mcp/controller'),
     import('./ipc/mcp.ipc')
   ])
-  const currentContents = () => mainWindow?.webContents
+  const currentContents = () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined)
   const edits: NonNullable<import('./mcp/tools/common').StudioToolServices['edits']> = {
     drafts: new DraftRegistry(currentContents),
     writeFile: (root, file, content, beforeWrite) =>
@@ -330,7 +343,9 @@ const cleanupOnSignal = async (signal: NodeJS.Signals): Promise<void> => {
   diag('signal-cleanup', { signal })
   processManager?.killAllSync()
   try {
+    await mcpController?.stop()
     await taskRegistry.cancelAll()
+    await reportManager?.stopAll()
     await flushDiagnostics()
   } catch (err) {
     console.error('Error cleaning up tasks after signal:', err)

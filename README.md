@@ -76,12 +76,16 @@ npm run start # Mở bản vừa build
 ### 3. Setup các tính năng tùy chọn
 
 #### Báo cáo LaTeX & `BK_style2_md`
-1. Mở một dự án báo cáo LaTeX và bấm **Cài bộ biên dịch** để Studio tự tải & xác thực **Tectonic** (lưu tại `~/.slidev-studio/`). Lần biên dịch đầu cần Internet để tải gói TeX, các lần sau chạy offline.
+1. Mở một dự án báo cáo LaTeX và bấm **Cài bộ biên dịch** để Studio tự tải & xác thực **Tectonic** (lưu tại `~/.slidev-studio/`). Lần biên dịch đầu cần Internet để tải gói TeX, có thể chạy offline khi đã tải đủ gói và font của tài liệu.
 2. Nếu dùng mẫu `BK_style2_md`, cài thêm [Pandoc](https://pandoc.org/installing.html) trên máy rồi mở lại Studio.
-3. Khi mở dự án LaTeX có sẵn mà tệp chính không phải `main.tex` (hoặc thư mục có `package.json`), đặt tệp `studio-report.json` ở thư mục gốc:
+3. Ở màn hình chính, bấm **Nhập .zip từ Overleaf** và chọn file tải về (Studio giải nén thành thư mục mới ngay cạnh file), hoặc mở thư mục đã giải nén có tệp .tex chứa \documentclass. Studio ưu tiên main.tex. Đổi **Tệp chính** để chọn tệp khác ở thư mục gốc. Với dự án có cả Slidev hoặc khai báo lớp tài liệu đặc biệt, có thể thêm studio-report.json
    ```json
    { "version": 1, "kind": "latex", "mainFile": "report.tex" }
    ```
+
+4. Nhấn **Cmd/Ctrl + Enter** để lưu và biên dịch. Nhấp đúp vào nội dung PDF để mở dòng nguồn gần nhất hoặc đặt con trỏ rồi chọn **Tới PDF**. SyncTeX dựa trên bản biên dịch thành công gần nhất. Biên dịch lại sau khi sửa để cập nhật vị trí.
+5. **Mục lục** theo các tệp con được khai báo trực tiếp bằng \input, \include và \subfile. Gõ \begin{, \ref{ hoặc \cite{ để nhận gợi ý. Studio lập chỉ mục tối đa 300 tệp .tex và .bib với ngân sách khoảng 12 MB. Biểu tượng nhật ký mở danh sách lỗi, cảnh báo và lỗi tràn khung.
+6. Muốn dùng **pdfLaTeX**, **XeLaTeX** hoặc **LuaLaTeX**, cài TeX Live có latexmk và engine tương ứng rồi mở lại Studio. Chỉ dùng với dự án đáng tin cậy. Studio yêu cầu xác nhận theo thư mục trong mỗi phiên, không tự biên dịch với TeX Live, tắt shell escape và bỏ qua latexmkrc. Phiên bản TeX Live, font và gói cài trên máy có thể làm kết quả khác Overleaf.
 
 #### Kết nối AI Agent (MCP) — Gemini, ChatGPT/Codex, Claude, OpenCode, Cursor…
 1. Vào **Cài đặt → Agent (MCP)** hoặc bấm **Kết nối MCP** trên thanh công cụ và bật **Bật MCP server** (bật thêm **Cho phép agent ghi** nếu muốn agent sửa slide hoặc chạy preview).

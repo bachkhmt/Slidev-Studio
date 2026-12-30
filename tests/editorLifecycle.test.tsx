@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS } from '../shared/settings'
 
 const io = vi.hoisted(() => ({ readFile: vi.fn(), writeFile: vi.fn() }))
 vi.mock('../src/ipc-client', () => ({ default: { fs: io } }))
+vi.mock('../src/lib/monacoSetup', () => ({}))
 vi.mock('@monaco-editor/react', () => ({
   default: (props: any) => (
     <textarea

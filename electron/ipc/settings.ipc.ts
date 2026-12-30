@@ -3,6 +3,7 @@ import fs from 'fs-extra'
 import path from 'path'
 import { pathToFileURL } from 'url'
 import { projectStore } from '../services/projectStore'
+import { processManager } from '../services/processManager'
 import { getSettingsBackgroundColor } from '../services/themeColors'
 import { resolvePreloadPath } from '../utils/preloadPath'
 import type { DeepPartial, SettingsGroup } from '../../shared/settings'
@@ -26,6 +27,7 @@ function broadcastSettings(onSettingsChanged?: (settings: ReturnType<typeof proj
     if (!win.isDestroyed()) win.webContents.send('settings:changed', settings)
   }
   applySettingsToElectron()
+  processManager.refreshSlotLimit()
   onSettingsChanged?.(settings)
 }
 

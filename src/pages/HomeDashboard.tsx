@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import {
   FolderOpen,
+  FileArchive,
   Plus,
   GitBranch,
   Search,
@@ -19,20 +20,26 @@ interface HomeDashboardProps {
   onOpenProject: (project: ProjectItem) => void
   onNavigateNewProject: () => void
   onOpenSettings: () => void
+  onBeforeRemoveProject?: (id: string) => Promise<boolean>
   onProjectRemoved: (id: string) => void
+  onProjectUpdated?: (project: ProjectItem) => void
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenProject,
   onNavigateNewProject,
   onOpenSettings,
-  onProjectRemoved
+  onBeforeRemoveProject,
+  onProjectRemoved,
+  onProjectUpdated
 }) => {
   const [projects, setProjects] = useState<ProjectItem[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [cloningProjectIds, setCloningProjectIds] = useState<Set<string>>(() => new Set())
+
+  const [importing, setImporting] = useState(false)
 
   // Git Clone Modal State
   const [isGitModalOpen, setIsGitModalOpen] = useState<boolean>(false)
@@ -57,6 +64,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     void loadProjects()
   }, [])
 
+  const handleImportZip = async () => {
+    try {
+      setErrorMessage(null)
+      setImporting(true)
+      const project = await api.projects.importZip()
+      if (project) onOpenProject(project)
+    } catch (err: any) {
+      // Electron prefixes handler errors with the channel name.
+      setErrorMessage(String(err?.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    } finally {
+      setImporting(false)
+    }
+  }
+
   const handleOpenFolder = async () => {
     try {
       setErrorMessage(null)
@@ -73,10 +94,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const handleRemoveProject = async (id: string, trash = false) => {
     try {
+      if (onBeforeRemoveProject && !(await onBeforeRemoveProject(id))) return
       const removed = trash ? await api.projects.remove(id, true) : await api.projects.unregister(id)
       if (removed) {
         localStorage.removeItem(`react-resizable-panels:workspace-v-${id}`)
         localStorage.removeItem(`react-resizable-panels:workspace-h-${id}`)
+        localStorage.removeItem(`react-resizable-panels:report-layout-${id}`)
+        localStorage.removeItem(`slidev-layout-h-${id}`)
+        localStorage.removeItem(`slidev-console-size-${id}`)
         localStorage.removeItem(`slidev-console-open-${id}`)
         setProjects((prev) => prev.filter((p) => p.id !== id))
         onProjectRemoved(id)
@@ -88,6 +113,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const handleUpdateProject = (project: ProjectItem) => {
     setProjects((previous) => previous.map((item) => (item.id === project.id ? project : item)))
+    onProjectUpdated?.(project)
   }
 
   const handleCloneProject = async (source: ProjectItem) => {
@@ -148,46 +174,44 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   })
 
   return (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-100 overflow-y-auto">
-      <div className="border-b border-slate-800 px-8 py-3">
-        <GitHubLogin />
-      </div>
-      {/* Top Navbar */}
-      <header className="app-chrome border-b border-slate-800 bg-slate-900/60 sticky top-0 z-20 backdrop-blur-md px-8 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--chrome-bg,var(--app-surface,#0f172a))] text-slate-100 overflow-hidden">
+      {/* Integrated 40px macOS Overlay Titlebar & Unified Brand Chrome (§1) */}
+      <header
+        style={{ paddingLeft: 'var(--macos-traffic-inset, 16px)' }}
+        className="app-chrome desktop-drag-region relative z-30 flex h-10 w-full shrink-0 items-center justify-between pr-4 select-none"
+      >
+        <div className="flex min-w-0 items-center gap-2">
           <img
             src={appLogo}
             alt="Logo Bách Khoa TP.HCM"
-            width={48}
-            height={48}
-            className="h-12 w-12 shrink-0 object-contain"
+            width={22}
+            height={22}
+            className="h-[22px] w-[22px] shrink-0 object-contain"
           />
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight text-white">Slidev Studio</h1>
-              <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-400 text-[10px] font-semibold uppercase tracking-wider border border-blue-500/20">
-                Desktop
-              </span>
-            </div>
-            <p className="text-xs text-slate-400">Biên tập slide, báo cáo Markdown và báo cáo LaTeX</p>
-          </div>
+          <h1 className="truncate text-sm font-bold tracking-tight">Slidev Studio</h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="desktop-no-drag flex items-center gap-2.5">
+          <GitHubLogin compact />
           <button
             onClick={onOpenSettings}
             title="Cài đặt hệ thống"
-            className="p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-slate-50 transition-colors border border-slate-800"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-50 transition-colors"
           >
-            <SettingsIcon className="w-5 h-5" />
+            <SettingsIcon className="w-4 h-4" />
           </button>
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-8 space-y-8">
-        {/* Banner with 3 Main Action CTA Buttons */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Inset Rounded Workspace Shell with Zero-Shift Scrollbar (§2 & §3) */}
+      <div
+        data-macos-workspace="true"
+        className="mx-2 mb-2 flex-1 min-h-0 min-w-0 overflow-y-scroll rounded-2xl border border-slate-800/90 bg-slate-950"
+      >
+        {/* Main Content Area */}
+        <main className="max-w-7xl w-full mx-auto p-8 space-y-8">
+        {/* Banner with the main action buttons */}
+        <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <button
             onClick={handleOpenFolder}
             className="flex items-center gap-4 p-5 rounded-2xl bg-gradient-to-br from-blue-900/40 to-slate-900 border border-blue-700/30 hover:border-blue-500 text-left transition-all duration-200 hover:-translate-y-0.5 shadow-lg hover:shadow-blue-500/10 group"
@@ -215,6 +239,22 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   Tạo dự án mới
               </h2>
                 <p className="text-xs text-slate-400 mt-0.5">Chọn mẫu slide hoặc báo cáo trong 3 bước</p>
+            </div>
+          </button>
+
+          <button
+            onClick={() => void handleImportZip()}
+            disabled={importing}
+            className="flex items-center gap-4 p-5 rounded-2xl bg-gradient-to-br from-amber-900/40 to-slate-900 border border-amber-700/30 hover:border-amber-500 text-left transition-all duration-200 hover:-translate-y-0.5 shadow-lg hover:shadow-amber-500/10 disabled:opacity-60 group"
+          >
+            <div className="p-3.5 rounded-xl bg-amber-600/20 text-amber-400 group-hover:scale-110 transition-transform">
+              <FileArchive className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white group-hover:text-amber-400 transition-colors">
+                {importing ? 'Đang giải nén…' : 'Nhập .zip từ Overleaf'}
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">Giải nén cạnh file .zip rồi mở báo cáo LaTeX</p>
             </div>
           </button>
 
@@ -294,11 +334,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   Mở thư mục có sẵn
                 </button>
                 <button
-                  onClick={handleOpenFolder}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors flex items-center gap-1.5"
+                  onClick={onNavigateNewProject}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors flex items-center gap-1.5"
                 >
-                  <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
-                  Thêm thư mục dự án…
+                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                  Tạo dự án mới
                 </button>
               </div>
             </div>
@@ -311,14 +351,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   onOpen={onOpenProject}
                   onRemove={handleRemoveProject}
                   onUpdateProject={handleUpdateProject}
+                  onBeforeRelocate={onBeforeRemoveProject}
                   onClone={handleCloneProject}
+                  onError={(message) => setErrorMessage(message)}
                   cloning={cloningProjectIds.has(proj.id)}
                 />
               ))}
             </div>
           )}
         </section>
-      </main>
+        </main>
+      </div>
 
       {/* Git Clone Modal */}
       {isGitModalOpen && (

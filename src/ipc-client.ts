@@ -3,11 +3,53 @@ import { DEFAULT_SETTINGS } from '../shared/settings'
 
 // Safe fallback for window.api
 const api: ElectronAPI = (window as any).api || {
+  mcp: {
+    status: async () => ({
+      enabled: false,
+      running: false,
+      failed: false,
+      port: DEFAULT_SETTINGS.mcp.port,
+      allowWrite: false,
+      callCount: 0,
+      connectedClients: []
+    }),
+    rotateToken: async () => ({
+      enabled: false,
+      running: false,
+      failed: false,
+      port: DEFAULT_SETTINGS.mcp.port,
+      allowWrite: false,
+      callCount: 0,
+      connectedClients: []
+    }),
+    config: async () => ({
+      serverName: 'slidev-studio',
+      nodeExecutable: 'node',
+      shimPath: '',
+      configDir: '',
+      env: {},
+      codexSnippet: '',
+      providers: []
+    }),
+    copyCodexConfig: async () => false,
+    copyProviderConfig: async () => false,
+    installProvider: async () => {
+      throw new Error('API not available')
+    },
+    onChange: () => () => {}
+  },
+  documents: {
+    state: () => {},
+    draftResult: () => {},
+    onGetDraft: () => () => {},
+    onExternalWrite: () => () => {}
+  },
   reports: {
     compiler: async () => ({ available: false }),
     installCompiler: async () => { throw new Error('API not available') },
     status: async (id: string) => ({ projectId: id, state: 'idle', logs: [] }),
     compile: async () => { throw new Error('API not available') },
+    latexPreview: async () => ({ pdf: null, points: [] }),
     cancel: async () => {}, readPdf: async () => null, exportPdf: async () => null,
     onChange: () => () => {}
   },
@@ -56,6 +98,9 @@ const api: ElectronAPI = (window as any).api || {
     relocate: async () => null,
     list: async () => [],
     addFolder: async () => {
+      throw new Error('API not available')
+    },
+    importZip: async () => {
       throw new Error('API not available')
     },
     remove: async () => false,
@@ -109,7 +154,6 @@ const api: ElectronAPI = (window as any).api || {
     watchDocuments: async () => {},
     onDocumentsChanged: () => () => {},
     readFileSafe: async () => ({ kind: 'text' as const, size: 0, content: '' }),
-    openExternal: async () => '',
     listDirectory: async () => [],
     statFile: async () => ({ mtimeMs: 0, size: 0 }),
     readFile: async () => '',
@@ -150,7 +194,12 @@ const api: ElectronAPI = (window as any).api || {
     onSystemTheme: () => () => {}
   },
   preview: { registerGuest: async () => {}, getPreloadPath: async () => '' },
-  system: { setZoom: () => {} }
+  system: { setZoom: () => {} },
+  window: {
+    isMac: false,
+    isFullscreen: async () => false,
+    onFullscreenChange: () => () => {}
+  }
 }
 
 export default api

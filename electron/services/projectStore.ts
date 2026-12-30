@@ -90,13 +90,15 @@ export class ProjectStore {
     try {
       const temporary = `${this.configPath}.tmp-${process.pid}`
       if (fs.existsSync(this.configPath)) {
-        // Only a validated previous state may become the recovery copy.
-        JSON.parse(fs.readFileSync(this.configPath, 'utf8'))
-        fs.writeFileSync(
-          `${this.configPath}.bak`,
-          serializeStore(fs.readJsonSync(this.configPath), this.secretStorage),
-          { mode: 0o600 }
-        )
+        try {
+          // Only a validated previous state may become the recovery copy.
+          const previous = JSON.parse(fs.readFileSync(this.configPath, 'utf8'))
+          const bakTmp = `${this.configPath}.bak.tmp-${process.pid}`
+          fs.writeFileSync(bakTmp, serializeStore(previous, this.secretStorage), { mode: 0o600 })
+          fs.renameSync(bakTmp, `${this.configPath}.bak`)
+        } catch {
+          // Existing file on disk is corrupt/truncated; skip updating .bak and still save valid in-memory state.
+        }
       }
       const fd = fs.openSync(temporary, 'w', 0o600)
       try {
@@ -186,12 +188,19 @@ export class ProjectStore {
 
   public prepareSettingsImport(input: unknown): SettingsImportPreview {
     const { settings: imported, warnings } = validateSettingsImportFields(input)
+    // Exported settings intentionally redact remotePassword to ""; do not wipe an existing saved password on re-import.
+    if (imported?.server && imported.server.remotePassword === '' && this.data.settings.server.remotePassword) {
+      delete imported.server.remotePassword
+    }
     const next = this.sanitizeSettings(this.deepMerge(this.data.settings, imported))
     const current = this.data.settings
     const changedSensitive =
       current.system.nodePathOverride !== next.system.nodePathOverride ||
       current.server.registry !== next.server.registry ||
       current.server.extraArgs !== next.server.extraArgs ||
+      (current.server.bindMode !== 'lan' && next.server.bindMode === 'lan') ||
+      (!current.server.autoInstallDeps && next.server.autoInstallDeps) ||
+      current.server.remotePassword !== next.server.remotePassword ||
       current.export.outputDir !== next.export.outputDir ||
       (!current.mcp.enabled && next.mcp.enabled) ||
       (!current.mcp.allowWrite && next.mcp.allowWrite)

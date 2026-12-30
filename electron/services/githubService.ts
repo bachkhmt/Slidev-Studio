@@ -145,9 +145,11 @@ export class GitHubService {
     if (state === 'open') {
       const reviews = await this.api(remote, `/pulls/${pr.number}/reviews?per_page=100`)
       const latest = new Map<string, string>()
-      for (const review of reviews)
-        if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state))
-          latest.set(review.user.login, review.state)
+      for (const review of reviews) {
+        const reviewer = review?.user?.login
+        if (reviewer && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state))
+          latest.set(reviewer, review.state)
+      }
       if ([...latest.values()].includes('CHANGES_REQUESTED')) state = 'changes_requested'
     }
     return { url: pr.html_url, state }

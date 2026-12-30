@@ -1,3 +1,5 @@
+import '../lib/monacoSetup'
+import { completeLatex, type LatexIndex } from '../lib/latexIndex'
 import React, {
   forwardRef,
   useCallback,
@@ -13,10 +15,12 @@ import { documents } from '../state/documents'
 import { modelCache } from '../state/modelCache'
 import { documentKey } from '../state/documentStore'
 import type { AppSettings } from '../../shared/settings'
+import type { DocumentSnapshot } from '../../shared/documents'
 import type { SourceLocation } from '../lib/sourceLocator'
 import { getTheme } from '../themes/registry'
 
 interface EditorPaneProps {
+  latexProject?: LatexIndex
   markdownReport?: boolean
   projectRoot?: string
   active?: boolean
@@ -34,6 +38,7 @@ interface EditorPaneProps {
 }
 
 export interface EditorPaneHandle {
+  cursorLine?: () => number
   reveal: (location: SourceLocation) => void
   flush: () => Promise<void>
 }
@@ -73,6 +78,15 @@ function defineTheme(monaco: any, themeId: string): string {
   return name
 }
 
+const EMPTY_SNAPSHOT: DocumentSnapshot = {
+  path: '',
+  content: '',
+  revision: 0,
+  savedRevision: 0,
+  loading: false,
+  saving: false
+}
+
 export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, ref) => {
   const {
     filePath = '',
@@ -90,8 +104,8 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
   } = props
   const latest = useRef(props)
   latest.current = props
-  const subscribe = useCallback((fn: () => void) => documents.subscribe(filePath, fn), [filePath])
-  const getSnapshot = useCallback(() => documents.get(filePath), [filePath])
+  const subscribe = useCallback((fn: () => void) => (filePath ? documents.subscribe(filePath, fn) : () => {}), [filePath])
+  const getSnapshot = useCallback(() => (filePath ? documents.get(filePath) : EMPTY_SNAPSHOT), [filePath])
   const doc = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const [editorInstance, setEditorInstance] = useState<any>(null)
   const editorRef = useRef<any>(null),
@@ -100,15 +114,18 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
   const flash = useRef<{ model: any; ids: string[]; timer: ReturnType<typeof setTimeout> }>()
   const disposables = useRef<Array<{ dispose: () => void }>>([])
   const [display, setDisplay] = useState<{ path: string; content: string }>()
+  const lastReloadTokenRef = useRef(reloadToken)
   const isDirty = doc.revision !== doc.savedRevision
   useEffect(() => {
     documents.configure(settings)
   }, [settings])
   useEffect(() => {
+    const shouldForceReload = reloadToken !== lastReloadTokenRef.current
+    lastReloadTokenRef.current = reloadToken
     if (filePath && active) {
       documents.setWritable(filePath, !readOnly)
       documents.setMarkdownReport(filePath, markdownReport)
-      void documents.load(filePath, reloadToken > 0)
+      void documents.load(filePath, shouldForceReload)
     }
   }, [filePath, readOnly, reloadToken, active, markdownReport])
   useEffect(() => {
@@ -129,8 +146,9 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
     onDirtyChange?.(isDirty)
   }, [isDirty, onDirtyChange])
   useEffect(() => {
-    if (filePath && !doc.loading) setDisplay({ path: filePath, content: doc.content })
-  }, [filePath, doc.loading, doc.content])
+    if (!filePath) setDisplay(undefined)
+    else if (!doc.loading && !doc.readError) setDisplay({ path: filePath, content: doc.content })
+  }, [filePath, doc.loading, doc.readError, doc.content])
   const save = useCallback(() => {
     if (latest.current.filePath && !latest.current.readOnly && !latest.current.interactionLocked)
       void documents.save(latest.current.filePath).catch(() => {})
@@ -140,6 +158,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
       if (
         (e.ctrlKey || e.metaKey) &&
         e.key.toLowerCase() === 's' &&
+        latest.current.active !== false &&
         !latest.current.readOnly &&
         !latest.current.interactionLocked
       ) {
@@ -151,9 +170,11 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
     return () => window.removeEventListener('keydown', listener)
   }, [save])
   const reveal = useCallback((location: SourceLocation) => {
-    if (latest.current.filePath !== location.file || !editorRef.current || documents.get(location.file).loading) {
+    const sameFile =
+      !!latest.current.filePath && documentKey(latest.current.filePath) === documentKey(location.file)
+    if (!sameFile || !editorRef.current || documents.get(location.file).loading) {
       pendingReveal.current = location
-      if (latest.current.filePath !== location.file) latest.current.onFileChange?.(location.file)
+      if (!sameFile) latest.current.onFileChange?.(location.file)
       return
     }
     const editor = editorRef.current,
@@ -198,6 +219,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
     ref,
     () => ({
       reveal,
+      cursorLine: () => editorRef.current?.getPosition()?.lineNumber || 1,
       flush: () =>
         latest.current.projectRoot
           ? documents.flushProject(latest.current.projectRoot)
@@ -211,6 +233,8 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
     if (path && editor?.getModel()) modelCache.touch(path, editor.getModel(), editor.saveViewState())
   }, [])
   const displayPath = display ? documentKey(display.path) : undefined
+  const displayPathRef = useRef(displayPath)
+  displayPathRef.current = displayPath
   useEffect(() => {
     if (!displayPath || !monacoRef.current) return
     const model = monacoRef.current.editor.getModel(monacoRef.current.Uri.parse(displayPath))
@@ -297,6 +321,46 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
       editorRef.current = editor
       monacoRef.current = monaco
       setEditorInstance(editor)
+      if (latest.current.latexProject) {
+        disposables.current.push(
+          monaco.languages.registerCompletionItemProvider('latex', {
+            triggerCharacters: ['\\', '{', ',', ':'],
+            provideCompletionItems(
+              model: import('monaco-editor').editor.ITextModel,
+              pos: import('monaco-editor').Position
+            ) {
+              const index = latest.current.latexProject
+              if (!index || model !== editor.getModel()) return { suggestions: [] }
+              const line = model.getLineContent(pos.lineNumber)
+              const before = line.slice(0, pos.column - 1)
+              const { length, items } = completeLatex(before, index)
+              const replaceBrace = /\\(?:begin|end)\{[^}]*$/.test(before) && line[pos.column - 1] === '}'
+              return {
+                suggestions: items.map((item) => ({
+                  label: item.label,
+                  kind: item.snippet
+                    ? monaco.languages.CompletionItemKind.Snippet
+                    : monaco.languages.CompletionItemKind.Reference,
+                  insertText: item.insert,
+                  insertTextRules: item.snippet
+                    ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
+                    : undefined,
+                  range: new monaco.Range(
+                    pos.lineNumber,
+                    pos.column - length,
+                    pos.lineNumber,
+                    pos.column + Number(replaceBrace)
+                  ),
+                  ...(/^(?:cite|citet|citep|parencite|textcite|ref|eqref|pageref|autoref)$/.test(item.label) &&
+                  item.snippet
+                    ? { command: { id: 'editor.action.triggerSuggest', title: 'Gợi ý' } }
+                    : {})
+                }))
+              }
+            }
+          })
+        )
+      }
       monaco.editor.setTheme(
         latest.current.settings.monacoTheme === 'follow-app'
           ? defineTheme(monaco, latest.current.appThemeId)
@@ -322,6 +386,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
     },
     [reveal, trackModel]
   )
+  const isLatex = !!props.latexProject
   const options = useMemo(
     () => ({
       readOnly: readOnly || interactionLocked || doc.loading || !!doc.readError,
@@ -331,17 +396,20 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
       wordWrap: settings.wordWrap,
       scrollBeyondLastLine: false,
       automaticLayout: true,
+      acceptSuggestionOnEnter: isLatex ? ('smart' as const) : ('on' as const),
       tabSize: settings.tabSize,
       renderWhitespace: settings.renderWhitespace,
       fontFamily: settings.fontFamily,
       fontLigatures: settings.fontLigatures
     }),
-    [settings, readOnly, interactionLocked, doc.loading, doc.readError]
+    [settings, readOnly, interactionLocked, doc.loading, doc.readError, isLatex]
   )
   const onChange = useCallback((value?: string) => {
     const current = latest.current
-    if (current.filePath && !current.readOnly && !current.interactionLocked)
-      documents.edit(current.filePath, value || '')
+    if (!current.filePath || current.readOnly || current.interactionLocked) return
+    // Guard against render-lag between filePath prop updates and Monaco's mounted model switch.
+    if (displayPathRef.current !== documentKey(current.filePath)) return
+    documents.edit(current.filePath, value || '')
   }, [])
   return (
     <div className="flex h-full flex-col border-r border-slate-800 bg-slate-950">
@@ -417,7 +485,23 @@ export const EditorPane = forwardRef<EditorPaneHandle, EditorPaneProps>((props, 
             theme={settings.monacoTheme === 'follow-app' ? `studio-${appThemeId}` : settings.monacoTheme}
           />
         )}
-        {doc.loading && (
+        {!filePath && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-950 text-xs text-slate-500">
+            Chọn một tệp văn bản trong cây thư mục để chỉnh sửa.
+          </div>
+        )}
+        {filePath && doc.readError && !doc.loading && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950 p-6 text-center text-xs text-slate-400">
+            <p className="max-w-md text-rose-300">{doc.error || 'Không thể đọc tệp này.'}</p>
+            <button
+              onClick={() => void documents.load(filePath, true)}
+              className="rounded bg-slate-800 px-3 py-1.5 text-slate-200 hover:bg-slate-700"
+            >
+              Thử đọc lại
+            </button>
+          </div>
+        )}
+        {filePath && doc.loading && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-950 text-slate-500">
             Đang tải nội dung...
           </div>
@@ -442,11 +526,21 @@ const EditorStatus = React.memo(
     const [position, setPosition] = useState({ line: 1, col: 1 })
     useEffect(() => {
       if (!editor) return
+      // Monaco may swap to a model already positioned at 1:1 without a cursor event.
+      const refreshPosition = () => {
+        const current = editor.getPosition?.()
+        if (current) setPosition({ line: current.lineNumber, col: current.column })
+      }
+      refreshPosition()
+      const modelListener = editor.onDidChangeModel(refreshPosition)
       const disposable = editor.onDidChangeCursorPosition((e: any) => {
         setPosition({ line: e.position.lineNumber, col: e.position.column })
         onCursorChange?.(filePath, e.position.lineNumber)
       })
-      return () => disposable.dispose()
+      return () => {
+        disposable.dispose()
+        modelListener.dispose()
+      }
     }, [editor, filePath, onCursorChange])
     return (
       <div className="app-chrome flex justify-between border-t border-slate-800 px-3 py-1 font-mono text-[11px] text-slate-400">

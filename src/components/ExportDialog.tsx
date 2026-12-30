@@ -192,8 +192,8 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         ...(range.trim() ? { range: range.trim() } : {}),
         ...(dark ? { dark: true } : {}),
         withClicks,
-        ...(omitBackground ? { omitBackground: true } : {}),
-        outputDir,
+        ...(format === 'png' && omitBackground ? { omitBackground: true } : {}),
+        outputDir: format === 'build' && outputDir === 'project/export' ? undefined : outputDir,
         ...(timeoutSeconds.trim() && Number.isFinite(parsedTimeout) && parsedTimeout > 0
           ? { timeout: Math.floor(parsedTimeout * 1000) }
           : {})
@@ -243,6 +243,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   }
 
   const needsBrowser = format !== 'build'
+  const isBusy = isExporting || depsState === 'installing'
   const progressPercent =
     batchProgress && batchProgress.total > 0 ? Math.round((batchProgress.current / batchProgress.total) * 100) : 0
 
@@ -261,8 +262,8 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
           </div>
           <button
             onClick={onClose}
-            disabled={isExporting}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
+            disabled={isBusy}
+            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-40"
           >
             <X className="w-5 h-5" />
           </button>
@@ -517,15 +518,15 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         </div>
 
         <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-900/50">
-          {isExporting && (
+          {isBusy && (
             <button onClick={() => void api.export.cancel(projectPath)} className="px-4 py-2 text-rose-400">
-              Huỷ xuất
+              {depsState === 'installing' ? 'Huỷ cài đặt' : 'Huỷ xuất'}
             </button>
           )}
           <button
             onClick={onClose}
-            disabled={isExporting}
-            className="px-4 py-2 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-sm font-medium"
+            disabled={isBusy}
+            className="px-4 py-2 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-sm font-medium disabled:opacity-40"
           >
             Đóng
           </button>

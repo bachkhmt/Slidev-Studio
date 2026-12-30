@@ -18,9 +18,11 @@ export function useFileTree(projectPath: string, invalidate: (file: string) => v
 
   useEffect(() => {
     if (!projectPath) return
-    const off = api.fs.onChanged(({ root, path }) => {
+    const off = api.fs.onChanged(({ root, path, paths }) => {
       if (root === projectPath) {
-        onFileChanged.current(path)
+        for (const changed of paths?.length ? paths : [path]) {
+          onFileChanged.current(changed)
+        }
         void refreshFileTree()
       }
     })

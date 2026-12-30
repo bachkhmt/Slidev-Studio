@@ -90,6 +90,7 @@ export interface ElectronAPI {
     relocate: (id: string) => Promise<ProjectItem | null>
     list: () => Promise<ProjectItem[]>
     addFolder: () => Promise<ProjectItem>
+    importZip: () => Promise<ProjectItem | null>
     remove: (id: string, trash?: boolean) => Promise<boolean>
     cloneFromGit: (url: string, targetDir: string) => Promise<ProjectItem>
     cloneProject: (id: string, targetDir: string) => Promise<ProjectItem>
@@ -157,7 +158,6 @@ export interface ElectronAPI {
     readFileSafe: (
       filePath: string
     ) => Promise<{ kind: 'text' | 'binary' | 'too-large'; size: number; content?: string }>
-    openExternal: (filePath: string) => Promise<string>
     listDirectory: (rootPath: string) => Promise<FileNode[]>
     statFile: (filePath: string) => Promise<import('../shared/documents').FileStamp>
     readFile: (filePath: string) => Promise<string>
@@ -224,6 +224,11 @@ export interface ElectronAPI {
   }
   system: {
     setZoom: (factor: number) => void
+  }
+  window?: {
+    isMac: boolean
+    isFullscreen: () => Promise<boolean>
+    onFullscreenChange: (callback: (isFullscreen: boolean) => void) => () => void
   }
 }
 

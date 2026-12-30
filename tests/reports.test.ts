@@ -121,11 +121,22 @@ describe('report compiler', () => {
     expect(state.state).toBe('ready')
     const [, args, options] = mocks.execa.mock.calls[0]
     expect(args).toContain('--untrusted')
+    expect(args).toContain('--synctex')
     expect(options.env.TECTONIC_UNTRUSTED_MODE).toBe('1')
     expect(options.cwd).toBe(root)
     expect(await fs.readFile(await manager.pdfPath(root, 'main.tex'), 'utf8')).toContain('compiled')
     expect((await fs.readdir(path.join(root, '.studio-latex'))).filter((name) => name.startsWith('job-'))).toEqual([])
     expect(await fs.readFile(path.join(root, 'main.tex'), 'utf8')).toContain('Report')
+  })
+  it('never sweeps job-prefixed report outputs or their SyncTeX maps', async () => {
+    const manager = new ReportManager()
+    const pdf = await manager.pdfPath(root, 'job-final.tex')
+    await fs.writeFile(pdf, '%PDF-previous')
+    await fs.writeFile(pdf+'.sync','saved')
+    mocks.execa.mockImplementation(()=>fakeChild(async()=>({exitCode:1})))
+    await manager.compile('other',root,'main.tex')
+    expect(await fs.readFile(pdf,'utf8')).toBe('%PDF-previous')
+    expect(await fs.readFile(pdf+'.sync','utf8')).toBe('saved')
   })
   it('retains the last good PDF after a compiler failure', async () => {
     const manager = new ReportManager()

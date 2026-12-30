@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { getDocument, PDFWorker, type PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import PdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker'
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
+import type { SyncPoint } from '../../shared/reports'
 import type { PreviewNavMode } from '../../shared/preview-bridge'
 import { PreviewModeControls } from './PreviewModeControls'
 
@@ -37,26 +38,45 @@ function PdfPageCanvas({
   useEffect(() => {
     const element = canvas.current
     if (!element) return
+    let cancelled = false
     const viewport = documentPage.getViewport({ scale })
     const ratio = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(viewport.width, viewport.height))
     element.width = Math.ceil(viewport.width * ratio)
     element.height = Math.ceil(viewport.height * ratio)
     const render = documentPage.render({ canvas: element, viewport, transform: [ratio, 0, 0, ratio, 0, 0] })
     void render.promise.catch((reason: Error) => {
-      if (reason.name !== 'RenderingCancelledException') onError(reason.message)
+      if (cancelled || reason.name === 'RenderingCancelledException') return
+      onError(reason.message)
     })
-    return () => render.cancel()
+    return () => {
+      cancelled = true
+      render.cancel()
+    }
   }, [documentPage, onError, scale])
 
   return <canvas ref={canvas} aria-label="Xem trước báo cáo PDF" className="block h-full w-full" />
 }
 
-export function PdfPreview({ data }: { data: Uint8Array | null }) {
+export function PdfPreview({
+  data,
+  target,
+  onSource
+}: {
+  data: Uint8Array | null
+  target?: SyncPoint
+  onSource?: (page: number, x: number, y: number) => void
+}) {
   const container = useRef<HTMLDivElement>(null)
   const pageList = useRef<HTMLDivElement>(null)
   const currentPage = useRef(1)
   const zoomAnchor = useRef<ZoomAnchor | null>(null)
+  const preservedScrollRef = useRef<{ page: number; offsetX: number; offsetY: number } | null>(null)
   const scrollFrame = useRef(0)
+  const resizeFrame = useRef(0)
+  const docGeneration = useRef(0)
+  const activeLoadingRef = useRef<ReturnType<typeof getDocument> | null>(null)
+  const retiredRef = useRef<Array<ReturnType<typeof getDocument>>>([])
+  const workerRef = useRef<{ worker: PDFWorker; port: Worker } | null>(null)
   const [pages, setPages] = useState<PdfPage[]>([])
   const [page, setPage] = useState(1)
   const [mode, setMode] = useState<PreviewNavMode>('paged')
@@ -71,6 +91,26 @@ export function PdfPreview({ data }: { data: Uint8Array | null }) {
     setPage(number)
   }, [])
 
+  // Keep a single persistent PDF.js worker per mounted preview to avoid worker churn and destroy races on recompile.
+  useEffect(() => {
+    return () => {
+      const loading = activeLoadingRef.current
+      activeLoadingRef.current = null
+      const bundle = workerRef.current
+      workerRef.current = null
+      const cleanupWorker = () => {
+        bundle?.worker.destroy()
+        bundle?.port.terminate()
+      }
+      if (loading)
+        void loading
+          .destroy()
+          .catch(() => {})
+          .finally(cleanupWorker)
+      else cleanupWorker()
+    }
+  }, [])
+
   useEffect(() => {
     const element = container.current
     if (!element) return
@@ -78,20 +118,40 @@ export function PdfPreview({ data }: { data: Uint8Array | null }) {
       if (element.clientWidth) setWidth(element.clientWidth)
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => {
+      if (resizeFrame.current) cancelAnimationFrame(resizeFrame.current)
+      resizeFrame.current = requestAnimationFrame(() => {
+        resizeFrame.current = 0
+        measure()
+      })
+    })
     observer.observe(element)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (resizeFrame.current) cancelAnimationFrame(resizeFrame.current)
+      resizeFrame.current = 0
+    }
   }, [])
 
   useEffect(() => {
-    setPages([])
-    setError('')
-    if (!data) return
-    let active = true
-    const port = new PdfWorker()
-    // PDF.js's generated declaration narrows port to null despite accepting a Worker at runtime.
-    const worker = new PDFWorker({ port: port as any })
+    const gen = ++docGeneration.current
+    if (!data) {
+      setPages([])
+      setError('')
+      const previous = activeLoadingRef.current
+      activeLoadingRef.current = null
+      if (previous) void previous.destroy().catch(() => {})
+      return
+    }
+    if (!workerRef.current) {
+      const port = new PdfWorker()
+      // PDF.js's generated declaration narrows port to null despite accepting a Worker at runtime.
+      const worker = new PDFWorker({ port: port as any })
+      workerRef.current = { worker, port }
+    }
+    const { worker } = workerRef.current
     const loading = getDocument({ data: new Uint8Array(data), worker, isEvalSupported: false, useSystemFonts: true })
+    let active = true
     void loading.promise
       .then(async (document) => {
         const nextPages = await Promise.all(
@@ -101,24 +161,48 @@ export function PdfPreview({ data }: { data: Uint8Array | null }) {
             return { documentPage, width, height }
           })
         )
-        if (!active) return
+        if (!active || gen !== docGeneration.current) {
+          void loading.destroy().catch(() => {})
+          return
+        }
+        // Snapshot sub-page scroll offset before swapping in the newly compiled pages (double-buffered, no blank flash).
+        const viewport = container.current
+        const currentEl = pageList.current?.querySelector<HTMLElement>(`[data-pdf-page="${currentPage.current}"]`)
+        if (viewport && currentEl) {
+          const vpRect = viewport.getBoundingClientRect()
+          const pageRect = currentEl.getBoundingClientRect()
+          preservedScrollRef.current = {
+            page: Math.min(currentPage.current, document.numPages),
+            offsetX: vpRect.left + PAGE_PADDING - pageRect.left,
+            offsetY: vpRect.top + PAGE_PADDING - pageRect.top
+          }
+        }
+        const previousLoading = activeLoadingRef.current
+        activeLoadingRef.current = loading
+        setError('')
         setPages(nextPages)
         selectPage(Math.min(currentPage.current, document.numPages))
+        if (previousLoading && previousLoading !== loading) retiredRef.current.push(previousLoading)
       })
       .catch((reason: Error) => {
-        if (active) setError(reason.message)
+        if (active && gen === docGeneration.current) setError(reason.message)
       })
     return () => {
       active = false
-      void loading
-        .destroy()
-        .catch(() => {})
-        .finally(() => {
-          worker.destroy()
-          port.terminate()
-        })
+      if (activeLoadingRef.current !== loading) {
+        void loading.destroy().catch(() => {})
+      }
     }
   }, [data, selectPage])
+
+  // Child canvas effects run first, so old renders are cancelled before their document is destroyed.
+  useEffect(() => {
+    for (const old of retiredRef.current.splice(0)) void old.destroy().catch(() => {})
+  }, [pages])
+
+  const handleCanvasError = useCallback((message: string) => {
+    setError(message)
+  }, [])
 
   const getPageElement = useCallback(
     (number: number) => pageList.current?.querySelector<HTMLElement>(`[data-pdf-page="${number}"]`),
@@ -126,22 +210,28 @@ export function PdfPreview({ data }: { data: Uint8Array | null }) {
   )
 
   const scrollToPage = useCallback(
-    (number: number) => {
+    (number: number, offsetX = 0, offsetY = 0) => {
       const viewport = container.current
       const target = getPageElement(number)
       if (!viewport || !target) return
       const bounds = viewport.getBoundingClientRect()
       const rect = target.getBoundingClientRect()
       viewport.scrollBy({
-        left: rect.left - bounds.left - PAGE_PADDING,
-        top: rect.top - bounds.top - PAGE_PADDING
+        left: rect.left - bounds.left - PAGE_PADDING + offsetX,
+        top: rect.top - bounds.top - PAGE_PADDING + offsetY
       })
     },
     [getPageElement]
   )
 
   useLayoutEffect(() => {
-    scrollToPage(currentPage.current)
+    const preserved = preservedScrollRef.current
+    preservedScrollRef.current = null
+    if (preserved) {
+      scrollToPage(preserved.page, preserved.offsetX, preserved.offsetY)
+    } else {
+      scrollToPage(currentPage.current)
+    }
   }, [mode, pages, scrollToPage])
 
   useLayoutEffect(() => {
@@ -268,6 +358,25 @@ export function PdfPreview({ data }: { data: Uint8Array | null }) {
     if (mode !== 'paged') scrollToPage(number)
   }
 
+  const [highlight, setHighlight] = useState<SyncPoint>()
+  useEffect(() => {
+    if (!target || !pages[target.page - 1]) {
+      setHighlight(undefined)
+      return
+    }
+    selectPage(target.page)
+    setHighlight(target)
+    const clear = setTimeout(() => setHighlight(undefined), 2200)
+    return () => clearTimeout(clear)
+  }, [target, pages, selectPage])
+  useLayoutEffect(() => {
+    if (!highlight || page !== highlight.page || !pages[page - 1]) return
+    const el = getPageElement(page),
+      panel = container.current
+    if (!el || !panel) return
+    const scale = el.getBoundingClientRect().width / pages[page - 1].width
+    scrollToPage(page, highlight.x * scale - panel.clientWidth / 2, highlight.y * scale - panel.clientHeight / 2)
+  }, [highlight, page, pages, scrollToPage, getPageElement])
   const displayedPages = mode === 'paged' ? pages.slice(page - 1, page) : pages
 
   return (
@@ -328,10 +437,26 @@ export function PdfPreview({ data }: { data: Uint8Array | null }) {
                   key={number}
                   data-pdf-page={number}
                   style={{ width: originalWidth * scale, height: height * scale }}
-                  className="shrink-0 bg-white shadow-xl"
+                  title={onSource ? 'Nhấp đúp để tới mã nguồn' : undefined}
+                  onDoubleClick={
+                    onSource
+                      ? (event) => {
+                          const rect = event.currentTarget.getBoundingClientRect()
+                          onSource(number, (event.clientX - rect.left) / scale, (event.clientY - rect.top) / scale)
+                        }
+                      : undefined
+                  }
+                  className="relative shrink-0 bg-white shadow-xl"
                 >
+                  {highlight?.page === number && (
+                    <div
+                      aria-label="Vị trí SyncTeX"
+                      className="pointer-events-none absolute inset-x-0 z-10 border-l-4 border-emerald-500 bg-emerald-400/30"
+                      style={{ top: Math.max(0, (highlight.y - 12) * scale), height: Math.max(10, 16 * scale) }}
+                    />
+                  )}
                   {(number === page || nearby.has(number)) && (
-                    <PdfPageCanvas documentPage={documentPage} scale={scale} onError={setError} />
+                    <PdfPageCanvas documentPage={documentPage} scale={scale} onError={handleCanvasError} />
                   )}
                 </div>
               )

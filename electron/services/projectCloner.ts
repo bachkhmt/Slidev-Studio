@@ -1,4 +1,5 @@
 import fs from 'fs-extra'
+import os from 'os'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { execa } from 'execa'
@@ -6,6 +7,13 @@ import { validateGitUrl } from '../utils/gitUrl'
 import { canonicalPath, samePath } from '../utils/path'
 import { portAllocator } from './portFinder'
 import type { ProjectItem, ProjectStore, StoreData } from './projectStore'
+
+function expandHomeDir(input: string): string {
+  const trimmed = input.trim()
+  if (trimmed === '~') return os.homedir()
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) return path.join(os.homedir(), trimmed.slice(2))
+  return trimmed
+}
 export class ProjectCloner {
   constructor(
     private readData: () => StoreData,
@@ -27,8 +35,9 @@ export class ProjectCloner {
       throw new Error('Chưa cài Git trên máy hoặc không tìm thấy lệnh `git`. Vui lòng cài đặt Git trước.')
     }
 
-    if (!fs.existsSync(targetDir)) {
-      await fs.mkdirp(targetDir)
+    const expandedTarget = expandHomeDir(targetDir)
+    if (!fs.existsSync(expandedTarget)) {
+      await fs.mkdirp(expandedTarget)
     }
 
     // Derive repo name from git url
@@ -41,7 +50,7 @@ export class ProjectCloner {
         ?.replace(/\.git$/, '') || 'slidev-project'
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(repoName) || repoName === '.' || repoName === '..')
       throw new Error('Tên repository trong URL Git không hợp lệ.')
-    const resolvedTarget = path.resolve(targetDir)
+    const resolvedTarget = path.resolve(expandedTarget)
     const destPath = path.resolve(resolvedTarget, repoName)
     const relative = path.relative(resolvedTarget, destPath)
     if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
@@ -54,17 +63,20 @@ export class ProjectCloner {
     try {
       const { githubService } = await import('./collabRuntime')
       const { CollabGit } = await import('./collabGit')
-      const credentials = /^https:\/\/github\.com\//.test(url) ? await githubService.getCredentials() : undefined
+      // Fall back to unauthenticated clone if stored GitHub credentials are unreadable (e.g. keychain reset)
+      // so public repositories can still be cloned.
+      const credentials = /^https:\/\/github\.com\//.test(url)
+        ? await githubService.getCredentials().catch(() => undefined)
+        : undefined
       await new CollabGit(resolvedTarget, credentials).run(['clone', '--', url, destPath], true)
+      const project = await this.addProjectFromFolder(destPath, false)
+      project.gitUrl = url
+      this.save()
+      return project
     } catch (error) {
-      if (fs.existsSync(destPath)) await fs.remove(destPath)
+      if (fs.existsSync(destPath)) await fs.remove(destPath).catch(() => {})
       throw error
     }
-
-    const project = await this.addProjectFromFolder(destPath, false)
-    project.gitUrl = url
-    this.save()
-    return project
   }
 
   public async cloneProject(id: string, targetDir: string, activePort?: number): Promise<ProjectItem> {
@@ -104,14 +116,29 @@ export class ProjectCloner {
     if (!destinationPath) throw new Error('Không thể tạo tên thư mục bản sao duy nhất.')
 
     if (sourceValidation.kind === 'latex' || sourceValidation.kind === 'markdown-report') {
-      await fs.copy(sourcePath, destinationPath, {
-        overwrite: false,
-        errorOnExist: true,
-        filter: async (current) =>
-          !['.git', 'node_modules', '.studio-latex', '.studio-report'].includes(path.basename(current)) &&
-          !(await fs.lstat(current)).isSymbolicLink()
-      })
-      return this.addProjectFromFolder(destinationPath, source.trusted ?? false)
+      const stagingPath = path.join(parentPath, `.${path.basename(destinationPath)}-${uuidv4()}.tmp`)
+      let moved = false
+      try {
+        await fs.copy(sourcePath, stagingPath, {
+          overwrite: false,
+          errorOnExist: true,
+          dereference: false,
+          filter: async (current) => {
+            const rel = path.relative(sourcePath, current)
+            if (!rel) return true
+            if (rel.split(path.sep).some((part) => ['.git', 'node_modules', '.studio-latex', '.studio-report'].includes(part)))
+              return false
+            return !(await fs.lstat(current).catch(() => null))?.isSymbolicLink()
+          }
+        })
+        await fs.rename(stagingPath, destinationPath)
+        moved = true
+        return await this.addProjectFromFolder(destinationPath, source.trusted ?? false)
+      } catch (error) {
+        await fs.remove(stagingPath).catch(() => undefined)
+        if (moved) await fs.remove(destinationPath).catch(() => undefined)
+        throw error
+      }
     }
 
     const newId = uuidv4()

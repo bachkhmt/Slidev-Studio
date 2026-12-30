@@ -83,13 +83,12 @@ export function useEditorPreviewSync({
       if (!settings.preview.sourceJump.syncEditorToPreview || !activeEntryFile || !projectPath) return
       const normalizedFile = file.replace(/\\/g, '/').toLocaleLowerCase()
       const suppressed = sourceJumpSuppressionRef.current
-      if (
-        suppressed &&
-        Date.now() < suppressed.expiresAt &&
-        suppressed.file === normalizedFile &&
-        suppressed.line === line
-      ) {
-        sourceJumpSuppressionRef.current = null
+      if (suppressed && Date.now() < suppressed.expiresAt && suppressed.file === normalizedFile) {
+        if (cursorSyncTimerRef.current) {
+          clearTimeout(cursorSyncTimerRef.current)
+          cursorSyncTimerRef.current = null
+        }
+        if (suppressed.line === line) sourceJumpSuppressionRef.current = null
         return
       }
       if (cursorSyncTimerRef.current) clearTimeout(cursorSyncTimerRef.current)
@@ -99,7 +98,8 @@ export function useEditorPreviewSync({
           const candidates = findSlidesForLocation(await slideMapRef.current.get(entryFile), file, line)
           const current = previewRef.current?.getCurrentSlideNo() || 1
           const target = candidates.sort((a, b) => Math.abs(a.no - current) - Math.abs(b.no - current))[0]
-          if (target && activeProjectRef.current === projectPath) previewRef.current?.goto(target.no)
+          if (target && target.no !== current && activeProjectRef.current === projectPath)
+            previewRef.current?.goto(target.no)
         } catch (error) {
           console.warn('Không thể đồng bộ con trỏ Editor với Preview:', error)
         }
@@ -112,7 +112,7 @@ export function useEditorPreviewSync({
     async (payload: SourceClickPayload) => {
       if (!activeEntryFile || !projectPath) return
       try {
-        const entryFile = `${projectPath.replace(/\/$/, '')}/${activeEntryFile}`
+        const entryFile = `${projectPath.replace(/\\/g, '/').replace(/\/$/, '')}/${activeEntryFile}`
         const indexedSlide = (await slideMapRef.current.get(entryFile)).find((slide) => slide.no === payload.slideNo)
         const candidate = payload.slideMeta?.filepath
           ? resolveSlideFile(entryFile, projectPath, payload.slideMeta.filepath)
@@ -120,20 +120,23 @@ export function useEditorPreviewSync({
         const metadataFile = candidate && isInsideRoot(projectPath, candidate) ? candidate : undefined
         const file = metadataFile || indexedSlide?.file || entryFile
         const markdown = await api.fs.readFile(file)
+        const totalLines = markdown.split(/\r?\n/).length
         let slide = indexedSlide || {
           no: payload.slideNo,
           startLine: 1,
           contentStartLine: 1,
-          endLine: markdown.split(/\r?\n/).length,
+          endLine: totalLines,
           file
         }
-        if (metadataFile && metadataFile !== slide.file)
-          slide = { ...slide, file, startLine: 1, contentStartLine: 1, endLine: markdown.split(/\r?\n/).length }
+        const sameAsIndexed =
+          metadataFile && metadataFile.replace(/\\/g, '/').toLowerCase() === slide.file.replace(/\\/g, '/').toLowerCase()
+        if (metadataFile && !sameAsIndexed)
+          slide = { ...slide, file, startLine: 1, contentStartLine: 1, endLine: totalLines }
         if (
           metadataFile &&
-          (!indexedSlide || metadataFile !== indexedSlide.file) &&
+          (!indexedSlide || !sameAsIndexed) &&
           payload.slideMeta?.start &&
-          payload.slideMeta.start <= markdown.split(/\r?\n/).length
+          payload.slideMeta.start <= totalLines
         )
           slide = { ...slide, startLine: payload.slideMeta.start, contentStartLine: payload.slideMeta.start }
         const location = locateSource(payload, slide, markdown, file)

@@ -39,7 +39,15 @@ export function useWorkspaceLayout(projectId: string) {
     projectId,
     open: projectId ? localStorage.getItem(`slidev-console-open-${projectId}`) === 'true' : false
   }))
-  const isConsoleOpen = consoleVisibility.projectId === projectId && consoleVisibility.open
+  // Derive synchronously for the active projectId so tab switches never render a stale `false`
+  // that would collapse the panel and overwrite the destination tab's saved console state.
+  const isConsoleOpen =
+    consoleVisibility.projectId === projectId
+      ? consoleVisibility.open
+      : projectId
+        ? localStorage.getItem(`slidev-console-open-${projectId}`) === 'true'
+        : false
+  const syncingConsoleRef = useRef(false)
   const fileTreePanelRef = useRef<ImperativePanelHandle>(null)
   const editorPanelRef = useRef<ImperativePanelHandle>(null)
   const previewPanelRef = useRef<ImperativePanelHandle>(null)
@@ -74,12 +82,17 @@ export function useWorkspaceLayout(projectId: string) {
   useEffect(() => {
     const panel = consolePanelRef.current
     if (!panel) return
-    if (isConsoleOpen) {
-      const size = readConsoleSize(projectId)
-      if (panel.isCollapsed()) panel.expand(size)
-      verticalGroupRef.current?.setLayout([100 - size, size])
-    } else if (!panel.isCollapsed()) {
-      panel.collapse()
+    syncingConsoleRef.current = true
+    try {
+      if (isConsoleOpen) {
+        const size = readConsoleSize(projectId)
+        if (panel.isCollapsed()) panel.expand(size)
+        verticalGroupRef.current?.setLayout([100 - size, size])
+      } else if (!panel.isCollapsed()) {
+        panel.collapse()
+      }
+    } finally {
+      syncingConsoleRef.current = false
     }
   }, [isConsoleOpen, projectId])
 
@@ -122,6 +135,7 @@ export function useWorkspaceLayout(projectId: string) {
     isFileTreeCollapsed,
     setIsFileTreeCollapsed,
     isConsoleOpen,
+    syncingConsoleRef,
     setConsoleVisibility,
     setConsoleOpen,
     saveHorizontalLayout,

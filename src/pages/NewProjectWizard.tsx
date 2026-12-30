@@ -145,17 +145,17 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
   }
 
   return (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-100 overflow-y-auto">
-      {/* Wizard Header */}
-      <div className="app-chrome border-b border-slate-800 bg-slate-900/60 px-8 py-5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-blue-600/10 text-blue-400 border border-blue-500/20">
-            <Sparkles className="w-6 h-6" />
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--chrome-bg,var(--app-surface,#0f172a))] text-slate-100">
+      {/* Wizard Overlay Titlebar Header (§1) */}
+      <div
+        style={{ paddingLeft: 'var(--macos-traffic-inset, 16px)' }}
+        className="app-chrome desktop-drag-region flex h-12 shrink-0 items-center justify-between pr-6 select-none"
+      >
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 rounded-lg bg-blue-600/10 text-blue-400 border border-blue-500/20">
+            <Sparkles className="w-4 h-4" />
           </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-white">Khởi tạo dự án mới</h1>
-            <p className="text-xs text-slate-400">Tạo bài thuyết trình Slidev hoặc báo cáo Markdown và LaTeX</p>
-          </div>
+          <h1 className="text-sm font-bold tracking-tight">Khởi tạo dự án mới</h1>
         </div>
 
         {/* Stepper Indicator */}
@@ -167,7 +167,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
           ].map((s) => (
             <div key={s.num} className="flex items-center gap-2">
               <div
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
                   step === s.num
                     ? 'bg-blue-600 text-white ring-4 ring-blue-600/20'
                     : step > s.num
@@ -178,7 +178,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
                 {step > s.num ? '✓' : s.num}
               </div>
               <span
-                className={`text-xs hidden sm:inline ${step === s.num ? 'text-white font-medium' : 'text-slate-500'}`}
+                className={`text-xs hidden sm:inline ${step === s.num ? 'font-medium' : 'text-slate-500'}`}
               >
                 {s.label}
               </span>
@@ -188,8 +188,13 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
         </div>
       </div>
 
-      {/* Main Wizard Form Container */}
-      <div className="flex-1 max-w-3xl w-full mx-auto p-8 flex flex-col justify-center">
+      {/* Inset Rounded Wizard Canvas with Zero-Shift Scrollbar (§2 & §3) */}
+      <div
+        data-macos-workspace="true"
+        className="mx-2 mb-2 flex-1 min-h-0 overflow-y-scroll rounded-2xl border border-slate-800 bg-slate-950"
+      >
+        {/* Main Wizard Form Container */}
+        <div className="min-h-full max-w-3xl w-full mx-auto p-8 flex flex-col justify-center">
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-8 shadow-xl">
           {/* STEP 1: Name & Destination */}
           {step === 1 && (
@@ -499,6 +504,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onCancel, on
               </button>
             )}
           </div>
+        </div>
         </div>
       </div>
     </div>

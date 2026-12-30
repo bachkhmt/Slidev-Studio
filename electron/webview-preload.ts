@@ -37,7 +37,7 @@ ipcRenderer.on('studio:visibility', (_event, visible: boolean) => {
   hostVisible = visible
   if (visible) {
     applyPageMode(false)
-    sendSlide(routeSlide())
+    sendSlide(config.navMode === 'paged' ? routeSlide() : currentSlide)
   }
 })
 let currentSlide = 1
@@ -77,6 +77,7 @@ function refreshRoutes(): Promise<void> {
 let capabilityKey = ''
 let capabilityTimer: ReturnType<typeof setTimeout> | null = null
 let pendingScrollToCurrent = false
+let suppressObserverUntil = 0
 let appliedSlides = new WeakSet<HTMLElement>()
 let suppressClickUntil = 0
 
@@ -147,17 +148,19 @@ function findSlideListContainer(items: HTMLElement[]): HTMLElement | null {
 }
 
 function rememberSlideSize(item: HTMLElement): { width: string; height: string; aspectRatio: string } {
-  if (!item.dataset.studioOriginalWidth) {
+  if (!item.dataset.studioOriginalWidth || item.dataset.studioOriginalWidth === '0px') {
     const rect = item.getBoundingClientRect()
     const appliedZoom = Math.max(0.01, Number(item.dataset.studioAppliedZoom) || 1)
-    item.dataset.studioOriginalWidth = item.style.width || `${rect.width / appliedZoom}px`
-    item.dataset.studioOriginalHeight = item.style.height || `${rect.height / appliedZoom}px`
-    const width = Number.parseFloat(item.dataset.studioOriginalWidth)
-    const height = Number.parseFloat(item.dataset.studioOriginalHeight)
-    item.dataset.studioAspectRatio = width > 0 && height > 0 ? String(width / height) : '16 / 9'
+    if (rect.width > 0 || item.style.width) {
+      item.dataset.studioOriginalWidth = item.style.width || `${rect.width / appliedZoom}px`
+      item.dataset.studioOriginalHeight = item.style.height || `${rect.height / appliedZoom}px`
+      const width = Number.parseFloat(item.dataset.studioOriginalWidth)
+      const height = Number.parseFloat(item.dataset.studioOriginalHeight)
+      item.dataset.studioAspectRatio = width > 0 && height > 0 ? String(width / height) : '16 / 9'
+    }
   }
   return {
-    width: item.dataset.studioOriginalWidth,
+    width: item.dataset.studioOriginalWidth || '',
     height: item.dataset.studioOriginalHeight || '',
     aspectRatio: item.dataset.studioAspectRatio || '16 / 9'
   }
@@ -287,7 +290,8 @@ function applyPageMode(scrollToCurrent = false, changedOnly = false): void {
   container.style.scrollSnapType = config.scrollSnap ? `${horizontal ? 'x' : 'y'} mandatory` : ''
   container.style.padding = `${padding}px`
   container.style.backgroundColor = previewBg
-  container.style.scrollBehavior = 'smooth'
+  // Keep container scrollBehavior 'auto' so wheel/drag scroll increments never fight smooth-scroll snap animations.
+  container.style.scrollBehavior = 'auto'
 
   if (isOverview) {
     const slideRect = slides[0]?.getBoundingClientRect()
@@ -310,9 +314,10 @@ function applyPageMode(scrollToCurrent = false, changedOnly = false): void {
       if (indexRail) indexRail.style.display = 'none'
       const card = item.querySelector(SLIDEV_SELECTORS.card) as HTMLElement | null
       if (card) {
-        if (!card.dataset.studioOriginalWidth)
-          card.dataset.studioOriginalWidth = card.style.width || `${card.getBoundingClientRect().width}px`
-        const originalWidth = Number.parseFloat(card.dataset.studioOriginalWidth)
+        const cardRectWidth = card.getBoundingClientRect().width
+        if ((!card.dataset.studioOriginalWidth || card.dataset.studioOriginalWidth === '0px') && (card.style.width || cardRectWidth > 0))
+          card.dataset.studioOriginalWidth = card.style.width || `${cardRectWidth}px`
+        const originalWidth = Number.parseFloat(card.dataset.studioOriginalWidth || '')
         const width =
           config.fitMode === 'fit-height'
             ? Math.min(availableWidth, availableHeight * aspectRatio, 1280)
@@ -377,7 +382,7 @@ function applyPageMode(scrollToCurrent = false, changedOnly = false): void {
         const best = entries
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
-        if (!best || pendingScrollToCurrent) return
+        if (!best || pendingScrollToCurrent || Date.now() < suppressObserverUntil) return
         const element = best.target as HTMLElement
         sendSlide(getSlideNumber(element, observedIndexes.get(element) ?? 0))
       },
@@ -403,21 +408,25 @@ function applyPageMode(scrollToCurrent = false, changedOnly = false): void {
 
 function gotoSlide(no: number): void {
   if (!Number.isInteger(no) || no < 1 || no > 100000) return
-  currentSlide = Math.max(1, Number(no) || 1)
+  const targetNo = Math.max(1, Number(no) || 1)
   if (config.navMode === 'paged') {
+    currentSlide = targetNo
     if (routeSlide() !== currentSlide) {
       void pushSlidevRoute(currentSlide).then((ok) => {
         if (ok) sendSlide(currentSlide)
-        else location.href = `${location.origin}/${currentSlide}`
+        else location.href = `${location.origin}/${currentSlide}${location.search}`
       })
     } else sendSlide(currentSlide)
     return
   }
   const slides = findSlides()
   const items = findSlideItems(slides)
-  const index = slides.findIndex((slide, itemIndex) => getSlideNumber(slide, itemIndex) === currentSlide)
+  const index = slides.findIndex((slide, itemIndex) => getSlideNumber(slide, itemIndex) === targetNo)
   const element = index >= 0 ? items[index] : undefined
-  element?.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'start' })
+  if (!element) return
+  currentSlide = targetNo
+  suppressObserverUntil = Date.now() + 500
+  element.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'start' })
   sendSlide(currentSlide)
 }
 
@@ -486,7 +495,22 @@ async function clickPayload(event: MouseEvent): Promise<void> {
     )
   )
     return
-  const slide = (event.target as HTMLElement | null)?.closest(slideSelector) as HTMLElement | null
+  const slides = findSlides()
+  const slideSet = new Set(slides)
+  let slide = (event.target as HTMLElement | null)?.closest(
+    '[data-slidev-no], [data-slide-no], .slidev-page, .slidev-slide'
+  ) as HTMLElement | null
+  if (!slide || (slides.length > 0 && !slideSet.has(slide))) {
+    let cursor = event.target as HTMLElement | null
+    while (cursor) {
+      if (slideSet.has(cursor)) {
+        slide = cursor
+        break
+      }
+      cursor = cursor.parentElement
+    }
+  }
+  if (!slide) slide = (event.target as HTMLElement | null)?.closest(slideSelector) as HTMLElement | null
   if (!slide) return
   const selection = window.getSelection()?.toString().trim()
   const range = document.caretRangeFromPoint?.(event.clientX, event.clientY)
@@ -512,11 +536,11 @@ async function clickPayload(event: MouseEvent): Promise<void> {
   else if (block.closest('li')) kind = 'list'
   else if (block.closest('td,th')) kind = 'table'
   else if (block.closest('img,svg,video,canvas')) kind = 'image'
-  const slides = findSlides()
   const hasSlideNumber = slide.hasAttribute('data-slidev-no') || slide.hasAttribute('data-slide-no')
+  const slideIndex = slides.indexOf(slide)
   const slideNo =
     hasSlideNumber || config.navMode !== 'paged'
-      ? getSlideNumber(slide, Math.max(0, slides.indexOf(slide))) || routeSlide()
+      ? (slideIndex >= 0 ? getSlideNumber(slide, slideIndex) : getSlideNumber(slide, 0)) || routeSlide()
       : routeSlide()
   const normalized = foldText(clickedText)
   let beforeCount = 0
@@ -543,7 +567,7 @@ async function clickPayload(event: MouseEvent): Promise<void> {
     clickedText: clickedText.slice(0, 100),
     context: (block.innerText || block.textContent || '').slice(0, 200),
     occurrenceIndex: beforeCount,
-    kind: clickedText ? kind : 'component',
+    kind: clickedText || kind === 'image' ? kind : 'component',
     codeLine: codeLine !== undefined && codeLine >= 0 ? codeLine : undefined,
     codeBlockIndex,
     codeLang:
@@ -622,7 +646,7 @@ function attach(scrollToCurrent = false): void {
                 : config.sourceJumpTrigger === 'click' || config.sourceJumpTrigger === 'double-click'
           const target = active
             ? ((mouse.target as HTMLElement | null)?.closest(
-                'p,li,h1,h2,h3,h4,h5,h6,td,blockquote'
+                'p,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,pre,img'
               ) as HTMLElement | null)
             : null
           if (target === lastHover) return
@@ -633,6 +657,16 @@ function attach(scrollToCurrent = false): void {
       },
       true
     )
+    const clearHover = () => {
+      if (!lastHover) return
+      lastHover.removeAttribute('data-studio-jump-hover')
+      lastHover = null
+    }
+    window.addEventListener('keyup', (event) => {
+      if (event.key === 'Alt' || event.key === 'Control') clearHover()
+    })
+    window.addEventListener('blur', clearHover)
+    document.addEventListener('pointerleave', clearHover)
     if (!document.querySelector(SLIDEV_SELECTORS.jumpStyle)) {
       const hoverStyle = document.createElement('style')
       hoverStyle.dataset.studioJumpStyle = 'true'
@@ -645,6 +679,7 @@ function attach(scrollToCurrent = false): void {
       const drag = dragStart
       dragStart = null
       drag.target.style.cursor = ''
+      if (config.scrollSnap && config.navMode === 'scroll-horizontal') drag.target.style.scrollSnapType = 'x mandatory'
       if (drag.dragging) suppressClickUntil = Date.now() + 500
       try {
         if (drag.target.hasPointerCapture(drag.pointerId)) drag.target.releasePointerCapture(drag.pointerId)
@@ -691,6 +726,7 @@ function attach(scrollToCurrent = false): void {
         if (Math.abs(event.clientX - dragStart.x) < 4 && !dragStart.dragging) return
         dragStart.dragging = true
         dragStart.target.style.cursor = 'grabbing'
+        dragStart.target.style.scrollSnapType = 'none'
         dragStart.target.scrollLeft = dragStart.scrollLeft - (event.clientX - dragStart.x)
       },
       true
@@ -720,7 +756,7 @@ function attach(scrollToCurrent = false): void {
     window.setTimeout(() => {
       if (!findSlides().length && location.pathname.replace(/\/$/, '') === '/print') {
         // Fallback for Slidev versions whose /print page lacks identifiable slide nodes.
-        location.replace('/overview')
+        location.replace(`/overview${location.search}`)
       }
     }, 1500)
   }

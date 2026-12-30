@@ -21,12 +21,21 @@ function isSeparator(line: string): boolean {
 }
 
 function looksLikeFrontmatter(lines: string[]): boolean {
-  const content = lines.filter((line) => line.trim() && !line.trim().startsWith('#'))
-  return (
-    content.length > 0 &&
-    content.some((line) => /^[\w-]+\s*:/.test(line.trim())) &&
-    content.every((line) => /^[\w-]+\s*:|^\s+[-\w"'.#]+\s*:|^\s*[-\w"'.#]+\s*$/.test(line))
-  )
+  if (!lines.length || !lines[0].trim()) return false
+  let sawKey = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (!sawKey && /^#{1,6}\s/.test(trimmed)) return false
+    if (trimmed.startsWith('#')) continue
+    if (/^[A-Za-z_][\w.-]*\s*:(?:\s|$)/.test(trimmed)) {
+      sawKey = true
+      continue
+    }
+    if (sawKey && (/^\s+/.test(line) || /^-\s+/.test(trimmed) || /^[\[{}\]]/.test(trimmed))) continue
+    return false
+  }
+  return sawKey
 }
 
 function resolveSibling(entryFile: string, reference: string): string {
@@ -61,11 +70,12 @@ export function parseSlideIndex(
     fence = fenceState(line, fence)
   }
 
-  const srcOf = (from: number, to: number) =>
-    lines
-      .slice(from, to)
-      .join('\n')
-      .match(/^\s*src\s*:\s*["']?([^\s"']+)/m)?.[1]
+  const srcOf = (from: number, to: number) => {
+    const block = lines.slice(from, to).join('\n')
+    const quoted = block.match(/^\s*src\s*:\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/m)
+    if (quoted) return (quoted[1] ?? quoted[2])?.trim()
+    return block.match(/^\s*src\s*:\s*([^\s]+)/m)?.[1]
+  }
   const ranges: SlideSourceRange[] = []
   let start = 0,
     body = 0,

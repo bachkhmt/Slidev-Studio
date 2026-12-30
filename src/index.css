@@ -53,24 +53,74 @@
     box-sizing: border-box;
   }
 
-  body {
-    background: var(--app-bg, #020617);
-    font-family: var(--ui-font, ui-sans-serif, system-ui, sans-serif);
+  html {
+    overflow: hidden;
+    scrollbar-gutter: auto;
   }
 
+  body {
+    background: var(--chrome-bg, var(--app-surface, #0f172a));
+    font-family: var(--ui-font, ui-sans-serif, system-ui, sans-serif);
+    overflow: hidden;
+  }
+
+  /* Slim 8px theme-aware scrollbar with transparent track + margin-block inset so
+     floating pill thumbs never clip rounded-2xl corners and short pages stay 0px shift */
   ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 8px;
+    height: 8px;
+    background: transparent;
   }
   ::-webkit-scrollbar-track {
-    background: rgb(var(--slate-900, 15 23 42));
+    background: transparent;
+    margin-block: 10px;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgb(var(--slate-700, 51 65 85));
-    border-radius: 3px;
+    background-color: color-mix(in srgb, rgb(var(--slate-400, 148 163 184)) 45%, transparent);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--accent-500, 59 130 246));
+    background-color: color-mix(in srgb, rgb(var(--slate-400, 148 163 184)) 68%, transparent);
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* Electron macOS overlay titlebar drag exclusion helpers */
+  .desktop-drag-region {
+    -webkit-app-region: drag;
+  }
+  .desktop-drag-region button,
+  .desktop-drag-region a,
+  .desktop-drag-region input,
+  .desktop-drag-region select,
+  .desktop-drag-region textarea,
+  .desktop-drag-region summary,
+  .desktop-drag-region [role="button"],
+  .desktop-drag-region [role="tab"],
+  .desktop-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  /* Elevated Active Navigation State (§4 desktop-ui-standards) */
+  .nav-active-raised {
+    background-color: var(--app-surface, #0f172a);
+    border-color: color-mix(in srgb, var(--app-fg, #f1f5f9) 16%, transparent);
+    color: var(--app-fg, #f1f5f9);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 2px 6px rgba(0, 0, 0, 0.35);
+  }
+  [data-theme-kind="light"] .nav-active-raised {
+    background-color: var(--app-bg, #ffffff);
+    border-color: color-mix(in srgb, var(--app-fg, #1b222c) 14%, transparent);
+    color: var(--app-fg, #1b222c);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.65),
+      0 1px 2px rgba(15, 23, 42, 0.08),
+      0 4px 10px -4px color-mix(in srgb, rgb(var(--accent-600, 37 99 235)) 18%, transparent);
   }
 
   .app-chrome {
@@ -81,6 +131,11 @@
   .app-chrome [class*="bg-slate-"] { background-color: color-mix(in srgb, var(--chrome-fg, #f1f5f9) 9%, var(--chrome-bg, #0f172a)) !important; }
   .app-chrome [class*="border-slate-"] { border-color: color-mix(in srgb, var(--chrome-fg, #f1f5f9) 16%, transparent) !important; }
   .app-chrome [class*="text-slate-"]:not([class*="text-blue-"]):not([class*="text-emerald-"]):not([class*="text-rose-"]):not([class*="text-amber-"]) { color: var(--chrome-fg, #f1f5f9) !important; }
+  .app-chrome .nav-active-raised {
+    background-color: color-mix(in srgb, var(--chrome-fg, #f1f5f9) 12%, var(--chrome-bg, #0f172a)) !important;
+    border-color: color-mix(in srgb, var(--chrome-fg, #f1f5f9) 22%, transparent) !important;
+    color: var(--chrome-fg, #f1f5f9) !important;
+  }
   .jump-flash { animation: jump-flash var(--jump-flash-ms, 1000ms) ease-out; }
   @keyframes jump-flash { 0%, 45% { background-color: color-mix(in srgb, var(--accent-500, #3b82f6) 35%, transparent); } 100% { background-color: transparent; } }
 }

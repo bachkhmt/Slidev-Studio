@@ -36,7 +36,11 @@ export function buildMcpClientConfig(input: {
   platform: NodeJS.Platform
 }): McpClientConfig {
   const { nodeExecutable, shim, configDir, platform } = input
-  const quote = (value: string) => "'" + value.replaceAll("'", platform === 'win32' ? "''" : "'\\''") + "'"
+  // On Windows, double quotes work in both cmd.exe and PowerShell; POSIX shells use single quotes.
+  const quote = (value: string) =>
+    platform === 'win32'
+      ? '"' + value.replaceAll('"', '\\"') + '"'
+      : "'" + value.replaceAll("'", "'\\''") + "'"
   const connection: McpClientConfig['connection'] = {
     name: 'slidev-studio',
     command: nodeExecutable,

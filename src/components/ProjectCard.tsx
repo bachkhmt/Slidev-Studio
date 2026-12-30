@@ -9,7 +9,9 @@ interface ProjectCardProps {
   onOpen: (project: ProjectItem) => void
   onRemove: (id: string, trash?: boolean) => void
   onUpdateProject: (project: ProjectItem) => void
+  onBeforeRelocate?: (id: string) => Promise<boolean>
   onClone: (project: ProjectItem) => void
+  onError?: (message: string) => void
   cloning?: boolean
 }
 
@@ -38,7 +40,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onOpen,
   onRemove,
   onUpdateProject,
+  onBeforeRelocate,
   onClone,
+  onError,
   cloning = false
 }) => {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -81,7 +85,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             </h3>
           </div>
 
-          <div className="relative flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
+          <div className="relative flex items-center gap-1">
             <button
               onClick={(event) => {
                 event.stopPropagation()
@@ -89,7 +93,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 setMenuOpen((open) => !open)
               }}
               title="Tùy chọn dự án"
-              className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-700 hover:text-slate-200"
+              className="rounded-md p-1.5 text-slate-400 opacity-60 transition-all hover:bg-slate-700 hover:text-slate-200 group-hover:opacity-100"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
@@ -156,8 +160,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             className="mb-3 text-xs text-amber-300"
             onClick={async (event) => {
               event.stopPropagation()
-              const relocated = await api.projects.relocate(project.id)
-              if (relocated) onUpdateProject(relocated)
+              try {
+                // Relocating drops open drafts of the old path, so resolve them first.
+                if (onBeforeRelocate && !(await onBeforeRelocate(project.id))) return
+                const relocated = await api.projects.relocate(project.id)
+                if (relocated) onUpdateProject(relocated)
+              } catch (err: any) {
+                onError?.(err?.message || 'Không thể định vị lại thư mục dự án')
+              }
             }}
           >
             Định vị lại…
@@ -169,7 +179,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             {project.entryFiles.length === 1
               ? project.entryFiles[0]
               : `${project.entryFiles.length} ${isReportKind(project.kind) ? 'file báo cáo' : 'file trình chiếu'}`}
-            {isReportKind(project.kind) && (project.kind === 'markdown-report' ? ' · Markdown / PDF' : ' · LaTeX / PDF')}
+            {isReportKind(project.kind) &&
+              (project.kind === 'markdown-report' ? ' · Markdown / PDF' : ' · LaTeX / PDF')}
           </span>
 
           {project.preferredPort && (
@@ -190,7 +201,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           onClick={() => {
             if (!project.missing) onOpen(project)
           }}
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-slate-50 font-medium text-xs transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs transition-colors shadow-sm"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
           {isReportKind(project.kind) ? 'Mở báo cáo' : 'Mở Slidev'}

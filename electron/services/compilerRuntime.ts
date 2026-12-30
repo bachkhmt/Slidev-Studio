@@ -38,18 +38,22 @@ export class CompilerRuntime {
   private get binary() {
     return path.join(this.directory, process.platform === 'win32' ? 'tectonic.exe' : 'tectonic')
   }
+  private async isRunnable(binary: string): Promise<boolean> {
+    try {
+      await execa(binary, ['--version'], { timeout: 5000, windowsHide: true })
+      return true
+    } catch {
+      return false
+    }
+  }
   async command(): Promise<string | undefined> {
-    if (await fs.pathExists(this.binary)) return this.binary
+    if ((await fs.pathExists(this.binary)) && (await this.isRunnable(this.binary))) return this.binary
     // A test fixture may supply a compiler without installing it in the user's profile.
     const testBinary =
       !app.isPackaged && process.env.NODE_ENV === 'test' ? process.env.SLIDEV_STUDIO_TEST_TECTONIC : undefined
     if (testBinary && path.isAbsolute(testBinary) && (await fs.pathExists(testBinary))) return testBinary
-    try {
-      await execa('tectonic', ['--version'], { timeout: 5000, windowsHide: true })
-      return 'tectonic'
-    } catch {
-      return undefined
-    }
+    if (await this.isRunnable('tectonic')) return 'tectonic'
+    return undefined
   }
   async info(): Promise<CompilerInfo> {
     const command = await this.command()
@@ -97,7 +101,9 @@ export class CompilerRuntime {
       }
       await execa(path.join(staging, name), ['--version'], { timeout: 5000, windowsHide: true })
       await fs.ensureDir(this.directory)
-      await fs.move(path.join(staging, name), this.binary, { overwrite: false })
+      const existingStat = await fs.lstat(this.binary).catch(() => null)
+      if (existingStat?.isSymbolicLink()) throw new Error('Đường dẫn bộ biên dịch không hợp lệ.')
+      await fs.move(path.join(staging, name), this.binary, { overwrite: true })
       return this.info()
     } finally {
       await fs.remove(staging)

@@ -298,13 +298,75 @@ function McpConnectionSettings() {
   )
 }
 
+const BufferedNumberInput: React.FC<{
+  value: number | undefined
+  min: number
+  max: number
+  step?: number
+  allowEmpty?: boolean
+  placeholder?: string
+  onCommit: (value: number | undefined) => void
+}> = ({ value, min, max, step = 1, allowEmpty = false, placeholder, onCommit }) => {
+  const [draft, setDraft] = useState(() => (value === undefined ? '' : String(value)))
+  const focusedRef = useRef(false)
+
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(value === undefined ? '' : String(value))
+  }, [value])
+
+  const commit = () => {
+    const trimmed = draft.trim()
+    if (!trimmed) {
+      if (allowEmpty) {
+        if (value !== undefined) onCommit(undefined)
+        return
+      }
+      setDraft(value === undefined ? '' : String(value))
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      setDraft(value === undefined ? '' : String(value))
+      return
+    }
+    const clamped = Math.min(max, Math.max(min, parsed))
+    setDraft(String(clamped))
+    if (clamped !== value) onCommit(clamped)
+  }
+
+  return (
+    <input
+      className={controlClass}
+      type="number"
+      value={draft}
+      min={min}
+      max={max}
+      step={step}
+      placeholder={placeholder}
+      onFocus={() => {
+        focusedRef.current = true
+      }}
+      onBlur={() => {
+        focusedRef.current = false
+        commit()
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          commit()
+          ;(event.currentTarget as HTMLInputElement).blur()
+        }
+      }}
+      onChange={(event) => setDraft(event.target.value)}
+    />
+  )
+}
+
 export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { settings, ready, previewTheme, update, reset } = useSettings()
+  const { settings, ready, importWarnings, setImportWarnings, previewTheme, update, reset } = useSettings()
   const [active, setActive] = useState<Group>('appearance')
   const [query, setQuery] = useState('')
   const [snapshot, setSnapshot] = useState<AppSettings | null>(null)
   const [diagnostics, setDiagnostics] = useState<{ node?: string; git?: string; playwright?: string }>({})
-  const [importWarnings, setImportWarnings] = useState<string[]>([])
   const initialized = useRef(false)
   const needle = query.trim().toLocaleLowerCase()
 
@@ -344,7 +406,6 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   }, [])
 
   useEffect(() => () => previewTheme(null), [previewTheme])
-  useEffect(() => api.settings.onImportWarnings(setImportWarnings), [])
 
   const filteredGroups = useMemo(
     () =>
@@ -415,14 +476,14 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     />
   )
   const number = (value: number, onChange: (value: number) => void, min: number, max: number, step = 1) => (
-    <input
-      className={controlClass}
-      type="number"
+    <BufferedNumberInput
       value={value}
       min={min}
       max={max}
       step={step}
-      onChange={(event) => onChange(Number(event.target.value))}
+      onCommit={(next) => {
+        if (next !== undefined) onChange(next)
+      }}
     />
   )
   const toggle = (value: boolean, onChange: (value: boolean) => void) => (
@@ -930,20 +991,38 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         text(
           settings.export.defaultOptions.range || '',
           (value) =>
-            update({ export: { defaultOptions: { ...settings.export.defaultOptions, range: value || undefined } } }),
+            update({
+              export: {
+                defaultOptions: {
+                  ...settings.export.defaultOptions,
+                  range: (value.trim() ? value : null) as any
+                }
+              }
+            }),
           '1,4-5,6'
         )
       )}
       {row(
         'Timeout xuất (ms)',
         'Để trống để dùng timeout mặc định của Slidev.',
-        number(
-          settings.export.defaultOptions.timeout || 30000,
-          (value) => update({ export: { defaultOptions: { ...settings.export.defaultOptions, timeout: value } } }),
-          1000,
-          120000,
-          1000
-        )
+        <BufferedNumberInput
+          value={settings.export.defaultOptions.timeout}
+          min={1000}
+          max={120000}
+          step={1000}
+          allowEmpty
+          placeholder="30000"
+          onCommit={(value) =>
+            update({
+              export: {
+                defaultOptions: {
+                  ...settings.export.defaultOptions,
+                  timeout: (value ?? null) as any
+                }
+              }
+            })
+          }
+        />
       )}
       {row(
         'Mở thư mục sau khi xuất',
@@ -1043,7 +1122,7 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-800/40 p-3">
           <div className="text-xs text-slate-400">Slidev Studio</div>
-          <div className="mt-2 text-sm text-slate-200">v1.0.0</div>
+          <div className="mt-2 text-sm text-slate-200">v1.0.2</div>
         </div>
       </div>
       <div className="flex flex-wrap gap-2 py-4">
@@ -1051,7 +1130,16 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           <FolderOpen className="h-4 w-4" />
           Mở thư mục cài đặt
         </button>
-        <button className={buttonClass} onClick={() => api.settings.export()}>
+        <button
+          className={buttonClass}
+          onClick={async () => {
+            try {
+              await api.settings.export()
+            } catch (error) {
+              setImportWarnings([ipcErrorMessage(error, 'Không thể xuất tệp cài đặt JSON.')])
+            }
+          }}
+        >
           <Download className="h-4 w-4" />
           Xuất JSON
         </button>
@@ -1059,12 +1147,16 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           className={buttonClass}
           onClick={async () => {
             setImportWarnings([])
-            const imported = await api.settings.import()
-            if (imported)
-              localStorage.setItem(
-                'studio-server-settings-pending',
-                JSON.stringify(imported.server) !== JSON.stringify(snapshot?.server) ? 'true' : 'false'
-              )
+            try {
+              const imported = await api.settings.import()
+              if (imported)
+                localStorage.setItem(
+                  'studio-server-settings-pending',
+                  JSON.stringify(imported.server) !== JSON.stringify(snapshot?.server) ? 'true' : 'false'
+                )
+            } catch (error) {
+              setImportWarnings([ipcErrorMessage(error, 'Không thể nhập tệp cài đặt JSON (kiểm tra cú pháp JSON).')])
+            }
           }}
         >
           <Upload className="h-4 w-4" />
@@ -1152,49 +1244,70 @@ export const SettingsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-950 text-slate-100">
-      <header className="app-chrome flex h-16 shrink-0 items-center gap-4 border-b border-slate-800 px-5">
-        <button onClick={onBack} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800" title="Quay lại">
-          <ArrowLeft className="h-5 w-5" />
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--chrome-bg,var(--app-surface,#0f172a))] text-slate-100">
+      <header
+        style={{ paddingLeft: 'var(--macos-traffic-inset, 16px)' }}
+        className="app-chrome desktop-drag-region flex h-12 shrink-0 items-center gap-3 pr-4 select-none"
+      >
+        <button onClick={onBack} className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800" title="Quay lại">
+          <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0">
-          <h1 className="text-base font-semibold">Cài đặt</h1>
-          <p className="text-xs text-slate-400">Tùy biến Slidev Studio</p>
+          <h1 className="text-sm font-semibold">Cài đặt</h1>
         </div>
         <div className="relative ml-auto w-full max-w-xl">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+          <Search className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-slate-500" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Tìm cài đặt…"
-            className="w-full rounded-xl border border-slate-700 bg-slate-800/80 py-2 pl-9 pr-3 text-sm outline-none focus:border-blue-500"
+            className="w-full rounded-xl border border-slate-700 bg-slate-800/80 py-1.5 pl-9 pr-3 text-xs outline-none focus:border-blue-500"
           />
         </div>
         <button
           disabled={!snapshot || JSON.stringify(settings) === JSON.stringify(snapshot)}
-          onClick={() => snapshot && update(snapshot)}
-          className="hidden shrink-0 items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40 sm:flex"
+          onClick={() => {
+            if (!snapshot) return
+            const undoPayload = structuredClone(snapshot) as any
+            if (undoPayload.export?.defaultOptions) {
+              if (undoPayload.export.defaultOptions.range === undefined) undoPayload.export.defaultOptions.range = null
+              if (undoPayload.export.defaultOptions.timeout === undefined) undoPayload.export.defaultOptions.timeout = null
+              if (undoPayload.export.defaultOptions.outputName === undefined)
+                undoPayload.export.defaultOptions.outputName = null
+            }
+            void update(undoPayload)
+          }}
+          className="hidden shrink-0 items-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40 sm:flex"
         >
           <RotateCw className="h-3.5 w-3.5" />
           Hoàn tác thay đổi
         </button>
       </header>
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-60 shrink-0 overflow-y-auto border-r border-slate-800 p-3 md:block">
+        <aside className="hidden w-60 shrink-0 overflow-y-auto px-3 pb-3 pt-1 md:block">
           <nav className="space-y-1">
             {filteredGroups.map((group) => (
               <button
                 key={group.id}
                 onClick={() => setActive(group.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm ${active === group.id ? 'bg-blue-600/15 text-blue-300' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'}`}
+                className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm transition-all ${
+                  active === group.id
+                    ? 'nav-active-raised font-medium'
+                    : 'border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                }`}
               >
-                <span className="[&_svg]:h-4 [&_svg]:w-4">{group.icon}</span>
+                <span className={`[&_svg]:h-4 [&_svg]:w-4 ${active === group.id ? 'text-blue-500' : ''}`}>
+                  {group.icon}
+                </span>
                 {group.title}
               </button>
             ))}
           </nav>
         </aside>
-        <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        <main
+          data-macos-workspace="true"
+          className="mb-2 mr-2 ml-2 md:ml-0 min-h-0 flex-1 overflow-y-scroll rounded-2xl border border-slate-800 bg-slate-950 p-4 sm:p-6"
+        >
           {ready && (
             <div className="mb-4 md:hidden">
               {select(

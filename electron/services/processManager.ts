@@ -119,6 +119,8 @@ export class ProcessManager {
 
   public setActiveProject(projectId: string): void {
     this.activeProjectId = projectId
+    const activeInstance = projectId ? this.instances.get(projectId) : undefined
+    if (activeInstance) this.slots.touch(`${projectId}:${activeInstance.generation}`)
     for (const timer of this.idleTimers.values()) clearTimeout(timer)
     this.idleTimers.clear()
     const minutes = projectStore.getSettings().server.idleStopMinutes
@@ -132,6 +134,10 @@ export class ProcessManager {
         timer.unref()
         this.idleTimers.set(id, timer)
       }
+  }
+
+  public refreshSlotLimit(): void {
+    this.slots.refresh()
   }
 
   private send(channel: string, payload: unknown): void {
@@ -361,8 +367,8 @@ export class ProcessManager {
   ): Omit<ProcessInstance, 'childProcess' | 'installProcess' | 'abortController'> | null {
     const instance = this.instances.get(projectId)
     if (!instance) return null
-    const { childProcess: _child, installProcess: _install, abortController: _abort, ...status } = instance
-    return status
+    const { childProcess: _child, installProcess: _install, abortController: _abort, logs: _logs, ...status } = instance
+    return { ...status, logs: [] }
   }
 
   public getLogs(projectId: string): ProcessLogLine[] {
@@ -439,7 +445,12 @@ export class ProcessManager {
     const pending = this.pendingStarts.get(projectId)
     if (pending) {
       if (!options.force && pending.entryFile === entryFile) return pending.promise
-      return pending.promise.catch(() => undefined).then(() => this.start(projectId, projectPath, entryFile, options))
+      // Abort the obsolete start immediately rather than waiting up to startupTimeoutMs.
+      const replacement = this.stop(projectId, 'entry-change')
+        .catch(() => false)
+        .then(() => pending.promise.catch(() => undefined))
+        .then(() => this.start(projectId, projectPath, entryFile, options))
+      return replacement
     }
 
     const promise = this.startQueue.run(projectId, () => this.startInternal(projectId, projectPath, entryFile, options))
@@ -449,6 +460,33 @@ export class ProcessManager {
     }
     void promise.then(clear, clear)
     return promise
+  }
+
+  private async ensureSlotWithEviction(
+    projectId: string,
+    generation: number,
+    signal: AbortSignal
+  ): Promise<void> {
+    const leaseId = `${projectId}:${generation}`
+    if (!this.slots.hasCapacity()) {
+      // Evict the least-recently-used non-active background server so opening new tabs
+      // never deadlocks StartQueue against ServerSlots.
+      const excluded = new Set<string>([projectId])
+      if (this.activeProjectId) excluded.add(this.activeProjectId)
+      const victimLease = this.slots.oldestLeaseExcluding(excluded)
+      if (victimLease) {
+        const victimId = victimLease.split(':')[0]
+        const victim = this.instances.get(victimId)
+        if (victim && victim.status === 'running') {
+          this.emitLog(
+            projectId,
+            `[Slidev Studio] Đạt giới hạn ${projectStore.getSettings().server.maxConcurrentServers} server; tự động dừng dự án nền để khởi chạy dự án này.`
+          )
+          await this.stop(victimId, 'slot-eviction')
+        }
+      }
+    }
+    await this.slots.acquire(leaseId, signal)
   }
 
   private async startInternal(
@@ -465,9 +503,13 @@ export class ProcessManager {
       existing.port &&
       existing.url
     ) {
+      this.slots.touch(`${projectId}:${existing.generation}`)
       return { port: existing.port, url: existing.url, lanUrl: existing.lanUrl }
     }
-    if (existing) await this.stop(projectId, 'restart-before-start')
+    if (existing) {
+      const stopped = await this.stop(projectId, 'restart-before-start')
+      if (!stopped) throw new Error('Không thể dừng tiến trình Slidev cũ trước khi khởi chạy lại.')
+    }
 
     const instance: ProcessInstance = {
       projectId,
@@ -482,6 +524,13 @@ export class ProcessManager {
     this.compileErrors.set(projectId, new CompileErrorAggregator())
     this.compileErrorActive.delete(projectId)
     const generation = instance.generation
+    const portOwner = `${projectId}:${generation}`
+    let acquiredPort: number | undefined
+    const assertActiveGeneration = () => {
+      if (instance.abortController.signal.aborted || this.instances.get(projectId) !== instance) {
+        throw Object.assign(new Error('Đã huỷ khởi chạy Slidev'), { code: 'STOPPED_BY_USER' })
+      }
+    }
     this.emitStatus(instance)
     this.emitLog(projectId, `[Slidev Studio] Chuẩn bị khởi chạy slidev cho "${entryFile}"...`)
     diag('start', {
@@ -495,12 +544,14 @@ export class ProcessManager {
     const settings = projectStore.getSettings()
     const server = settings.server
     try {
-      await this.slots.acquire(`${projectId}:${generation}`, instance.abortController.signal)
+      await this.ensureSlotWithEviction(projectId, generation, instance.abortController.signal)
+      assertActiveGeneration()
       instance.trust = await this.requestInstallTrust(
         projectId,
         `Chạy Slidev: ${entryFile}${options.allowInstall === false ? '' : ' (cài dependencies nếu cần)'}`,
         instance.abortController.signal
       )
+      assertActiveGeneration()
       if (!instance.trust.approved) throw new Error('Đã huỷ chạy dự án chưa tin cậy.')
       const localBin = path.join(
         projectPath,
@@ -530,7 +581,9 @@ export class ProcessManager {
         await this.runInstall(projectId, instance, ['install'], 'Cài dependencies', `${server.packageManager} install`)
       }
 
+      assertActiveGeneration()
       await this.verifyTheme(projectId, instance, options.allowInstall !== false)
+      assertActiveGeneration()
 
       const twoslashPatch = options.allowInstall === false ? undefined : patchTwoslashFloatingVue(projectPath)
       if (twoslashPatch === 'patched') {
@@ -553,14 +606,15 @@ export class ProcessManager {
       const preferredPort = projectStore.getProject(projectId)?.preferredPort || server.defaultPort
       const remotePassword = server.bindMode === 'lan' ? server.remotePassword || randomBytes(4).toString('hex') : ''
 
-      let port = await portAllocator.acquire(preferredPort, server.portScanRange, server.strictPort, projectId)
+      let port = await portAllocator.acquire(preferredPort, server.portScanRange, server.strictPort, portOwner)
+      acquiredPort = port
+      instance.port = port
       let lastError: Error | undefined
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (instance.abortController.signal.aborted || generation !== instance.generation) {
-          throw Object.assign(new Error('Đã huỷ khởi chạy Slidev'), { code: 'STOPPED_BY_USER' })
-        }
+        assertActiveGeneration()
         instance.port = port
+        acquiredPort = port
         instance.status = 'starting'
         instance.error = undefined
         this.emitStatus(instance)
@@ -649,8 +703,14 @@ export class ProcessManager {
             instance.pid = undefined
           }
           if (instance.port === port) {
-            portAllocator.release(port, projectId)
+            portAllocator.release(port, portOwner)
             instance.port = undefined
+          }
+          if (acquiredPort === port) acquiredPort = undefined
+          const idleTimer = this.idleTimers.get(projectId)
+          if (idleTimer && this.instances.get(projectId)?.generation === generation) {
+            clearTimeout(idleTimer)
+            this.idleTimers.delete(projectId)
           }
           const isCurrent = this.instances.get(projectId)?.generation === generation
           if (!isCurrent || instance.abortController.signal.aborted) return
@@ -708,9 +768,12 @@ export class ProcessManager {
             )
             if (childPid) await sendTreeSignal(childPid, 'SIGTERM')
             await waitForChildExit(child, 3000)
-            portAllocator.release(port, projectId)
+            portAllocator.release(port, portOwner)
             instance.port = undefined
-            port = await portAllocator.acquire(port + 1, Math.max(0, server.portScanRange - 1), false, projectId)
+            acquiredPort = undefined
+            port = await portAllocator.acquire(port + 1, Math.max(0, server.portScanRange - 1), false, portOwner)
+            acquiredPort = port
+            instance.port = port
             continue
           }
           if (childPid) {
@@ -739,7 +802,9 @@ export class ProcessManager {
       instance.childProcess = undefined
       instance.installProcess = undefined
       instance.pid = undefined
-      if (instance.port !== undefined) portAllocator.release(instance.port, projectId)
+      if (acquiredPort !== undefined) portAllocator.release(acquiredPort, portOwner)
+      if (instance.port !== undefined) portAllocator.release(instance.port, portOwner)
+      acquiredPort = undefined
       instance.port = undefined
       if (generation === instance.generation && this.instances.get(projectId) === instance) {
         if (err.code === 'STOPPED_BY_USER' || instance.abortController.signal.aborted) {
@@ -798,7 +863,7 @@ export class ProcessManager {
       }
     }
     if (instance.pid) pidRegistry.remove(instance.pid)
-    if (instance.port !== undefined) portAllocator.release(instance.port, projectId)
+    if (instance.port !== undefined) portAllocator.release(instance.port, `${projectId}:${instance.generation}`)
     instance.childProcess = undefined
     instance.installProcess = undefined
     instance.pid = undefined
@@ -817,14 +882,18 @@ export class ProcessManager {
   }
 
   public async restart(projectId: string, projectPath: string, entryFile: string, options?: PreviewStartOptions): Promise<StartResult> {
-    await this.stop(projectId, 'restart')
-    this.pendingStarts.delete(projectId)
+    const previous = this.pendingStarts.get(projectId)
+    const stopped = await this.stop(projectId, 'restart')
+    if (!stopped) throw new Error('Không thể xác nhận máy chủ cũ đã dừng để khởi động lại.')
+    if (previous) await previous.promise.catch(() => undefined)
     return this.start(projectId, projectPath, entryFile, options)
   }
 
   public async recompile(projectId: string, projectPath: string, entryFile: string): Promise<StartResult> {
-    await this.stop(projectId, 'recompile')
-    this.pendingStarts.delete(projectId)
+    const previous = this.pendingStarts.get(projectId)
+    const stopped = await this.stop(projectId, 'recompile')
+    if (!stopped) throw new Error('Không thể xác nhận máy chủ cũ đã dừng để biên dịch lại.')
+    if (previous) await previous.promise.catch(() => undefined)
     return this.start(projectId, projectPath, entryFile, { force: true })
   }
 
@@ -865,7 +934,14 @@ export class ProcessManager {
               stdio: 'ignore',
               timeout: 5000
             })
-          else process.kill(instance.pid, 'SIGKILL')
+          else {
+            try {
+              execFileSync('pkill', ['-KILL', '-P', String(instance.pid)], { stdio: 'ignore', timeout: 2000 })
+            } catch {
+              /* No child processes or pkill unavailable */
+            }
+            process.kill(instance.pid, 'SIGKILL')
+          }
         } catch {
           /* Best-effort on forced process exit. */
         }

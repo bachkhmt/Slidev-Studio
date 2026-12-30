@@ -219,7 +219,10 @@ export class CollaborationService {
     const file = path.resolve(git.root, exclude)
     await fs.ensureFile(file)
     const text = await fs.readFile(file, 'utf8')
-    if (!text.includes('/.slidev-collab-*.md')) await fs.appendFile(file, '\n/.slidev-collab-*.md\n')
+    const additions: string[] = []
+    if (!text.includes('/.slidev-collab-*.md')) additions.push('/.slidev-collab-*.md')
+    if (!text.includes('/export/')) additions.push('/export/')
+    if (additions.length) await fs.appendFile(file, `\n${additions.join('\n')}\n`)
   }
   async preview(root: string, mode: 'section' | 'total'): Promise<string> {
     return this.exclusive(root, async () => {
@@ -318,6 +321,7 @@ export class CollaborationService {
       const manifest = await this.manifest(root)
       const git = await this.git(root)
       await git.fetch()
+      await this.ignorePreview(git)
       const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'slidev-main-export-'))
       const snapshot = path.join(temp, 'presentation')
       let created = false
@@ -341,8 +345,10 @@ export class CollaborationService {
           )
         return await action(snapshot)
       } finally {
-        if (created) await git.run(['worktree', 'remove', '--force', snapshot])
-        await fs.remove(temp)
+        if (created) {
+          await git.run(['worktree', 'remove', '--force', snapshot]).catch(() => {})
+        }
+        await fs.remove(temp).catch(() => {})
       }
     })
   }

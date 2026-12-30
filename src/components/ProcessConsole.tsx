@@ -26,6 +26,14 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ projectId, onCle
     () => logs.flatMap((log) => log.text.split('\n').map((text) => ({ ...log, text }))),
     [logs]
   )
+  const contentWidth = useMemo(() => {
+    let maxWidth = 600
+    for (const log of visibleLogs) {
+      const candidate = (log.text.length + 14) * 7
+      if (candidate > maxWidth) maxWidth = candidate
+    }
+    return maxWidth
+  }, [visibleLogs])
 
   useEffect(() => {
     if (autoScroll && wasAtBottomRef.current && containerRef.current) {
@@ -33,12 +41,6 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ projectId, onCle
       if (viewport) viewport.scrollTop = viewport.scrollHeight
     }
   }, [logs, autoScroll])
-
-  const handleScroll = () => {
-    const container = containerRef.current
-    if (!container) return
-    wasAtBottomRef.current = container.scrollHeight - container.scrollTop - container.clientHeight < 48
-  }
 
   const handleCopy = () => {
     const allText = logs.map((l) => (l.time ? `[${l.time}] ${l.text}` : l.text)).join('\n')
@@ -100,7 +102,7 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ projectId, onCle
       </div>
 
       {/* Log lines container */}
-      <div ref={containerRef} className="flex-1 min-h-0 p-2 select-text" onScroll={handleScroll}>
+      <div ref={containerRef} className="flex-1 min-h-0 p-2 select-text">
         {logs.length === 0 ? (
           <div className="text-slate-600 italic">Chưa có log nào được ghi nhận.</div>
         ) : (
@@ -111,7 +113,7 @@ export const ProcessConsole: React.FC<ProcessConsoleProps> = ({ projectId, onCle
             }}
             items={visibleLogs}
             rowHeight={22}
-            width={Math.max(600, ...visibleLogs.map((l) => (l.text.length + 14) * 7))}
+            width={contentWidth}
             render={(log) => (
               <div
                 className={`whitespace-pre px-1 leading-[22px] ${log.type === 'stderr' ? 'text-rose-400' : 'text-slate-300'}`}

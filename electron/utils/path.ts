@@ -1,5 +1,8 @@
 import fs from 'fs'
 import path from 'path'
+import { promisify } from 'util'
+
+const realpathNativeAsync = promisify(fs.realpath.native)
 
 export function canonicalPath(input: string): string {
   const resolved = path.resolve(input)
@@ -34,7 +37,7 @@ export function samePath(first: string, second: string): boolean {
 export async function canonicalPathAsync(input: string): Promise<string> {
   const resolved = path.resolve(input)
   try {
-    return await fs.promises.realpath(resolved)
+    return await realpathNativeAsync(resolved)
   } catch {
     /* nearest existing parent */
   }
@@ -46,7 +49,7 @@ export async function canonicalPathAsync(input: string): Promise<string> {
     suffix.unshift(path.basename(parent))
     parent = next
     try {
-      return path.join(await fs.promises.realpath(parent), ...suffix)
+      return path.join(await realpathNativeAsync(parent), ...suffix)
     } catch {
       /* continue */
     }

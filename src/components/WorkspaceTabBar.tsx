@@ -19,12 +19,13 @@ export function WorkspaceTabBar({
     <div
       role="tablist"
       aria-label="Dự án đang mở"
-      className="app-chrome flex items-center bg-slate-900 border-b border-slate-800 px-2 pt-1.5 gap-1 overflow-x-auto select-none"
+      style={{ paddingLeft: 'var(--macos-traffic-inset, 8px)' }}
+      className="app-chrome desktop-drag-region flex h-10 shrink-0 items-center bg-slate-900 pr-2 gap-1.5 overflow-x-auto select-none"
     >
       <button
         onClick={onGoHome}
         title="Về màn hình chính (Home Dashboard)"
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg bg-slate-800/50 hover:bg-slate-800 text-slate-400 hover:text-slate-50 text-xs font-medium transition-colors mr-1 shrink-0"
+        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/50 hover:bg-slate-800 text-slate-400 hover:text-slate-50 text-xs font-medium transition-colors mr-1 shrink-0"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>Home</span>
@@ -46,10 +47,10 @@ export function WorkspaceTabBar({
                 onSelectTab(tab.project.id)
               }
             }}
-            className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-lg text-xs cursor-pointer border-t-2 transition-all shrink-0 max-w-[220px] ${
+            className={`group flex items-center gap-2 px-3 py-1 rounded-lg text-xs cursor-pointer border transition-all shrink-0 max-w-[220px] ${
               isActive
-                ? 'bg-slate-950 border-blue-500 text-slate-100 font-medium shadow-sm'
-                : 'bg-slate-900/60 border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                ? 'nav-active-raised font-medium'
+                : 'border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
             }`}
           >
             {isReportKind(tab.project.kind) ? (

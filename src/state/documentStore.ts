@@ -117,11 +117,19 @@ export class DocumentStore {
       )
         return
       const revision = entry.snapshot.revision
+      const wasLoaded = !entry.snapshot.loading
       this.update(entry, { loading: true, readError: false, error: undefined })
       const content = await this.io.readFile(path)
       if (entry.snapshot.revision === revision) {
+        const externalChanged = wasLoaded && content !== entry.snapshot.content
         entry.stamp = stamp
-        this.update(entry, { content, loading: false, readError: false, error: undefined })
+        this.update(entry, {
+          content,
+          loading: false,
+          readError: false,
+          error: undefined,
+          ...(externalChanged ? { diskVersion: (entry.snapshot.diskVersion || 0) + 1 } : {})
+        })
       }
     })()
       .catch((error) => {
@@ -210,9 +218,7 @@ export class DocumentStore {
           const result = expected
             ? await this.io.writeFile(entry.snapshot.path, content, expected)
             : await this.io.writeFile(entry.snapshot.path, content)
-          entry.stamp = isStamp(result)
-            ? result
-            : await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
+          entry.stamp = isStamp(result) ? result : await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
           this.update(entry, {
             savedRevision: revision,
             saving: false,
@@ -245,8 +251,7 @@ export class DocumentStore {
     const stamp = await this.io.statFile(entry.snapshot.path).catch(() => undefined)
     // Re-check after the await: a save may have started or finished in the meantime, in
     // which case `stamp` may predate our own write and must not be read as a conflict.
-    if (!stamp || entry.stamp !== base || entry.snapshot.saving || entry.snapshot.conflict || !isDirty(entry))
-      return
+    if (!stamp || entry.stamp !== base || entry.snapshot.saving || entry.snapshot.conflict || !isDirty(entry)) return
     if (!sameStamp(stamp, entry.stamp)) this.update(entry, { conflict: { detectedAt: Date.now() } })
   }
   async handleExternalChange(paths: string[]): Promise<void> {
@@ -264,10 +269,14 @@ export class DocumentStore {
   }
   async reloadAfterExternalWrite(paths: readonly string[]): Promise<void> {
     const keys = new Set(paths.map(documentKey))
-    await Promise.all([...this.entries].filter(([key]) => keys.has(key)).map(([, entry]) => {
-      const file = entry.snapshot.path
-      return isDirty(entry) ? this.checkDisk(file) : this.load(file, true)
-    }))
+    await Promise.all(
+      [...this.entries]
+        .filter(([key]) => keys.has(key))
+        .map(([, entry]) => {
+          const file = entry.snapshot.path
+          return isDirty(entry) ? this.checkDisk(file) : this.load(file, true)
+        })
+    )
   }
   /** Checks every document someone is currently displaying (fallback for missed watcher events). */
   async checkOpen(): Promise<void> {
@@ -277,19 +286,34 @@ export class DocumentStore {
         .map(([, e]) => this.checkDisk(e.snapshot.path))
     )
   }
-  private async adoptDisk(entry: Entry): Promise<void> {
-    const stamp = await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
-    const content = await this.io.readFile(entry.snapshot.path)
-    entry.stamp = stamp
-    this.update(entry, {
-      content,
-      savedRevision: entry.snapshot.revision,
-      loading: false,
-      readError: false,
-      error: undefined,
-      guard: undefined,
-      conflict: undefined
-    })
+  private async adoptDisk(entry: Entry, allowMissing = false): Promise<void> {
+    try {
+      const stamp = await this.io.statFile?.(entry.snapshot.path).catch(() => undefined)
+      const content = await this.io.readFile(entry.snapshot.path)
+      entry.stamp = stamp
+      this.update(entry, {
+        content,
+        savedRevision: entry.snapshot.revision,
+        loading: false,
+        readError: false,
+        error: undefined,
+        guard: undefined,
+        conflict: undefined,
+        diskVersion: (entry.snapshot.diskVersion || 0) + 1
+      })
+    } catch (error: any) {
+      if (!allowMissing) throw error
+      // File was deleted externally or its project was unregistered; clear dirty state so discard/close never deadlocks.
+      entry.stamp = undefined
+      this.update(entry, {
+        savedRevision: entry.snapshot.revision,
+        loading: false,
+        readError: true,
+        error: String(error?.message || error),
+        guard: undefined,
+        conflict: undefined
+      })
+    }
   }
   /** Resolves a conflict by the user's explicit choice: keep the draft (overwrite) or take the disk version. */
   async resolveConflict(path: string, choice: 'mine' | 'disk'): Promise<void> {
@@ -301,7 +325,7 @@ export class DocumentStore {
       return
     }
     await entry.writes.catch(() => {})
-    await this.adoptDisk(entry)
+    await this.adoptDisk(entry, true)
   }
   async flushProject(root?: string) {
     let conflicted = 0
@@ -362,7 +386,7 @@ export class DocumentStore {
       if (choice === 'discard') {
         for (const e of dirty) {
           await e.writes.catch(() => {})
-          await this.adoptDisk(e)
+          await this.adoptDisk(e, true)
         }
         return true
       }
@@ -380,14 +404,34 @@ export class DocumentStore {
     })
     return this.closeTask
   }
-  releaseProject(root: string) {
+  releaseProject(root: string, force = false) {
     for (const [key, e] of this.entries)
-      if (inside(e.snapshot.path, root) && e.snapshot.revision === e.snapshot.savedRevision) {
+      if (inside(e.snapshot.path, root) && (force || e.snapshot.revision === e.snapshot.savedRevision)) {
         clearTimeout(e.timer)
+        if (isDirty(e)) this.io.draftState?.(e.snapshot.path, false, e.snapshot.revision)
         this.entries.delete(key)
         this.listeners.delete(key)
         this.queueWatch()
       }
+  }
+  /** Unsaved drafts at or below a path; evictPath would discard them. */
+  dirtyUnder(pathOrDir: string): string[] {
+    const targetKey = documentKey(pathOrDir).replace(/\/$/, '')
+    return [...this.entries]
+      .filter(([key, e]) => (key === targetKey || key.startsWith(`${targetKey}/`)) && isDirty(e))
+      .map(([, e]) => e.snapshot.path)
+  }
+  evictPath(pathOrDir: string) {
+    const targetKey = documentKey(pathOrDir).replace(/\/$/, '')
+    for (const [key, e] of this.entries) {
+      if (key === targetKey || key.startsWith(`${targetKey}/`)) {
+        clearTimeout(e.timer)
+        if (isDirty(e)) this.io.draftState?.(e.snapshot.path, false, e.snapshot.revision)
+        this.entries.delete(key)
+        this.listeners.delete(key)
+        this.queueWatch()
+      }
+    }
   }
   releaseFile(path: string) {
     const key = documentKey(path),

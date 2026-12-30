@@ -26,6 +26,7 @@ export function WorkspacePanes({
     isFileTreeCollapsed,
     setIsFileTreeCollapsed,
     isConsoleOpen,
+    syncingConsoleRef,
     setConsoleVisibility,
     resetHorizontalLayout,
     resetVerticalLayout,
@@ -107,10 +108,12 @@ export function WorkspacePanes({
           collapsible
           collapsedSize={0}
           onCollapse={() => {
+            if (syncingConsoleRef.current) return
             if (projectId) localStorage.setItem(`slidev-console-open-${projectId}`, 'false')
             setConsoleVisibility({ projectId, open: false })
           }}
           onExpand={() => {
+            if (syncingConsoleRef.current) return
             if (projectId) localStorage.setItem(`slidev-console-open-${projectId}`, 'true')
             setConsoleVisibility({ projectId, open: true })
           }}

@@ -43,10 +43,25 @@ export const GLOBAL_SECTION_KEYS = [
   'canvasWidth'
 ]
 
+function parseOpeningFrontmatter(text: string): Record<string, unknown> | null {
+  const head = text.replace(/^\uFEFF/, '').match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)
+  if (!head) return null
+  const lines = head[1].split(/\r?\n/)
+  // A leading blank line or Markdown heading indicates slide body, not YAML frontmatter.
+  if (!lines.length || !lines[0].trim() || /^#{1,6}\s/.test(lines[0].trim())) return null
+  if (!/^[A-Za-z_][\w.-]*\s*:(?:\s|$)/.test(lines[0].trim())) return null
+  try {
+    const data = parse(head[1])
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+    return data as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
 export function validateSectionMarkdown(text: string): void {
-  const head = text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if (!head) return
-  const data = parse(head[1]) || {}
+  const data = parseOpeningFrontmatter(text)
+  if (!data) return
   for (const key of GLOBAL_SECTION_KEYS) {
     if (key in data) throw new Error(`Cấu hình ${key} phải đặt ở slides.md, không đặt trong section.`)
   }
@@ -54,8 +69,7 @@ export function validateSectionMarkdown(text: string): void {
 
 export async function ensureSectionPreview(root: string, section: CollabSection): Promise<string> {
   const entryText = await fs.readFile(projectFile(root, 'slides.md'), 'utf8')
-  const head = entryText.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  const config = head ? parse(head[1]) || {} : {}
+  const config: Record<string, unknown> = { ...(parseOpeningFrontmatter(entryText) || {}) }
   // Slidev resolves the project root from the entry. Keep generated wrappers at
   // the repository root so setup/, local themes, public/ and components/ work.
   delete config.src

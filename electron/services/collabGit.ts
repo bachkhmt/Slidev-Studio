@@ -22,7 +22,9 @@ export class CollabGit {
         const askpass = path.join(secretDir, 'askpass.cjs')
         await fs.writeFile(
           askpass,
-          `process.stdout.write(process.argv[2]?.toLowerCase().includes('username') ? 'x-access-token' : process.env.SLIDEV_GIT_TOKEN || '')`,
+          `const prompt = process.argv[2] || '';
+if (!/https:\\/\\/(?:[^@\\s\\/]+@)?github\\.com\\b/i.test(prompt)) process.exit(0);
+process.stdout.write(prompt.toLowerCase().includes('username') ? 'x-access-token' : process.env.SLIDEV_GIT_TOKEN || '');`,
           { mode: 0o600 }
         )
         const launcher = path.join(secretDir, process.platform === 'win32' ? 'askpass.cmd' : 'askpass')
@@ -160,11 +162,20 @@ export class CollabGit {
     const base = await this.mainRef(manifest)
     return (await this.run(['diff', '--no-renames', '--name-only', '-z', `${base}...HEAD`])).split('\0').filter(Boolean)
   }
-  async assertScope(manifest: CollabManifest, section: CollabSection): Promise<void> {
+  async assertScope(
+    manifest: CollabManifest,
+    section: CollabSection,
+    options: { checkMainManifest?: boolean } = {}
+  ): Promise<void> {
+    const checkMainManifest = options.checkMainManifest ?? true
     if ((await this.branch()) !== branchFor(manifest, section))
       throw new Error('Bạn chưa vào đúng vai trò. Hãy chọn lại phần phụ trách.')
     const base = await this.mainRef(manifest)
-    const baseline = parseManifest(JSON.parse(await this.run(['show', `${base}:slidev-collab.json`])))
+    // Local WIP commits verify the collaborator did not edit slidev-collab.json relative to HEAD,
+    // allowing them to save their draft before syncing when origin/main updated the manifest.
+    // Push and finishMerge enforce strict parity with origin/main:slidev-collab.json.
+    const manifestRef = checkMainManifest ? base : 'HEAD'
+    const baseline = parseManifest(JSON.parse(await this.run(['show', `${manifestRef}:slidev-collab.json`])))
     if (JSON.stringify(baseline) !== JSON.stringify(manifest))
       throw new Error('Phân công đã thay đổi. Hãy đồng bộ cấu trúc trước khi gửi bài; manifest chỉ do điều phối sửa.')
     const workingFiles = (await this.merging())
@@ -191,7 +202,7 @@ export class CollabGit {
   }
   async commit(manifest: CollabManifest, section: CollabSection): Promise<void> {
     if (await this.merging()) throw new Error('Đang có bản đồng bộ cần xử lý. Hãy hoàn tất xung đột trước.')
-    await this.assertScope(manifest, section)
+    await this.assertScope(manifest, section, { checkMainManifest: false })
     const files = await this.changedFiles()
     if (!files.length) return
     await this.run(['add', '--', ...files])

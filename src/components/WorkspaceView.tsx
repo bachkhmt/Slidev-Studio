@@ -79,7 +79,7 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
   }
 
   return (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="flex flex-col h-full min-h-0 bg-[var(--chrome-bg,var(--app-surface,#0f172a))] text-slate-100 overflow-hidden">
       <WorkspaceTabBar
         openTabs={openTabs}
         activeTabId={activeTabId}
@@ -88,7 +88,9 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
         onGoHome={onGoHome}
       />
 
-      <WorkspaceToolbar
+      {/* Inset Rounded Full-Bleed Workspace Shell (§2) */}
+      <div className="mx-2 mb-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+        <WorkspaceToolbar
         currentTab={currentTab}
         onUpdateTab={onUpdateTab}
         isFileTreeCollapsed={isFileTreeCollapsed}
@@ -160,16 +162,20 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
                 await editorRef.current?.flush()
               }}
               onRenamed={(from, to) => {
-                if (currentTab.project.entryFiles.includes(from.slice(projectPath.length + 1))) {
+                const normRoot = `${projectPath.replace(/\\/g, '/').replace(/\/$/, '')}/`
+                const fromRel = from.replace(/\\/g, '/').startsWith(normRoot)
+                  ? from.replace(/\\/g, '/').slice(normRoot.length)
+                  : from.slice(projectPath.length + 1)
+                const toRel = to.replace(/\\/g, '/').startsWith(normRoot)
+                  ? to.replace(/\\/g, '/').slice(normRoot.length)
+                  : to.slice(projectPath.length + 1)
+                if (currentTab.project.entryFiles.includes(fromRel)) {
                   void api.projects.list().then((projects) => {
                     const updated = projects.find((project) => project.id === projectId)
                     if (updated)
                       onUpdateTab(projectId, {
                         project: updated,
-                        activeEntryFile:
-                          currentTab.activeEntryFile === from.slice(projectPath.length + 1)
-                            ? to.slice(projectPath.length + 1)
-                            : currentTab.activeEntryFile
+                        activeEntryFile: currentTab.activeEntryFile === fromRel ? toRel : currentTab.activeEntryFile
                       })
                   })
                   setServerRestartNeeded(true)
@@ -233,6 +239,7 @@ export function WorkspaceView({ model }: { model: ReturnType<typeof useWorkspace
           </>
         }
       />
+      </div>
 
       {/* Export Dialog */}
       <ExportDialog

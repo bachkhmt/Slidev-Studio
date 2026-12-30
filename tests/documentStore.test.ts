@@ -58,6 +58,25 @@ describe('revisioned document saves and close policy', () => {
     await store.load('/external.md')
     expect(store.get('/external.md').content).toBe('# my draft')
   })
+  it('bumps diskVersion when a clean document changes outside the app', async () => {
+    const { store, io } = setup()
+    let mtimeMs = 1
+    Object.assign(io, { statFile: async () => ({ mtimeMs, size: 10 }) })
+    await store.load('/external.md')
+    expect(store.get('/external.md').diskVersion || 0).toBe(0)
+    io.readFile.mockResolvedValue('# changed outside')
+    mtimeMs++
+    await store.load('/external.md')
+    expect(store.get('/external.md').diskVersion).toBe(1)
+  })
+  it('lists unsaved drafts below a folder before it is renamed or trashed', async () => {
+    const { store } = setup()
+    await store.load('/p/chapters/a.tex')
+    await store.load('/p/chapters-old/b.tex')
+    store.edit('/p/chapters/a.tex', 'draft')
+    store.edit('/p/chapters-old/b.tex', 'draft')
+    expect(store.dirtyUnder('/p/chapters')).toEqual(['/p/chapters/a.tex'])
+  })
   it('does not allow an unread file to be overwritten after a read error', async () => {
     const { store, io } = setup()
     io.readFile.mockRejectedValue(new Error('read denied'))

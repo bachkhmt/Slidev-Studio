@@ -39,7 +39,7 @@ function SlidevWorkspace(props: ProjectWorkspaceProps) {
 export function ProjectWorkspace(props: ProjectWorkspaceProps) {
   const selected = props.openTabs.find((tab) => tab.project.id === props.activeTabId) || props.openTabs[0]
   return isReportKind(selected?.project.kind) ? (
-    <ReportWorkspace key={selected!.project.id} {...props} />
+    <ReportWorkspace key={JSON.stringify([selected!.project.id,selected!.activeEntryFile])} {...props} />
   ) : (
     <SlidevWorkspace {...props} />
   )
