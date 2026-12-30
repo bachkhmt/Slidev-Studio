@@ -5,6 +5,7 @@
   "type": "module",
   "main": "./out/main/index.js",
   "author": "Slidev Studio",
+  "license": "MIT",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint .",
