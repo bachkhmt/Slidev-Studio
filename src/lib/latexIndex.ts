@@ -1,4 +1,26 @@
+import type { LatexEngine } from '../../shared/reports'
+
+function suggestedEngine(source: string): LatexEngine | undefined {
+  const head = source.slice(0, 65536).split(/\\begin\s*\{document\}/)[0]
+  const directive = head.match(/^\s*%\s*!TeX\s+(?:TS-)?program\s*=\s*(pdflatex|xelatex|lualatex|tectonic)\b/im)
+  if (directive) return directive[1].toLowerCase() as LatexEngine
+  const code = head.replace(/%.*/g, '')
+  if (/\\directlua\b|\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:luacode|luatexja|luaotfload)\b/.test(code))
+    return 'lualatex'
+  if (/\\XeTeX|\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:xeCJK|xltxtra)\b/.test(code)) return 'xelatex'
+  if (/\\if(?:PDF|Lua|Xe)TeX/i.test(code)) return
+  if (/\\setmainfont|\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:fontspec|unicode-math|polyglossia)\b/.test(code))
+    return 'xelatex'
+  if (
+    /\\documentclass(?:\[[^\]]*\])?\{(?:IEEEtran|acmart|elsarticle|sn-jnl)\}|\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:inputenc|fontenc|biblatex)\b/.test(
+      code
+    )
+  )
+    return 'pdflatex'
+}
+
 export interface LatexIndex {
+  suggested?: LatexEngine
   includes: { name: string; line: number }[]
   labels: string[]
   citations: string[]
@@ -8,6 +30,7 @@ export function latexIndex(text: string, file: string): LatexIndex {
   const result: LatexIndex = { includes: [], labels: [], citations: [], outline: [] }
   const levels = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph']
   let literal = false
+  if (/\.tex$/i.test(file)) result.suggested = suggestedEngine(text)
   const bib = /\.bib$/i.test(file)
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.replace(/(?<!\\)((?:\\\\)*)%.*/, '$1')

@@ -1,11 +1,12 @@
 import path from 'path'
-import { latexIssues, projectSource, saveSync } from './latexTools'
+import { beginLatexBuild } from './latexCache'
+import { latexHint, latexIssues, projectSource, saveSync } from './latexTools'
 import { isSystemEngine, latexmkCommand, mirrorSourceDirs } from './latexEngine'
-import type { LatexEngine } from '../../shared/reports'
+import type { CompileOptions, LatexEngine } from '../../shared/reports'
 import { randomUUID } from 'crypto'
 import { Readable } from 'stream'
 import fs from 'fs-extra'
-import { execa, type ExecaChildProcess, type Options } from 'execa'
+import { execa, type Options } from 'execa'
 import { app } from 'electron'
 import treeKill from 'tree-kill'
 import type { ReportErrorLocation, ReportRenderer, ReportSnapshot } from '../../shared/reports'
@@ -114,11 +115,12 @@ async function missingCharacters(log: string): Promise<string | undefined> {
 }
 
 export class ReportManager {
+  private activeRoots = new Set<string>()
   private snapshots = new Map<string, ReportSnapshot>()
   private jobs = new Map<
     string,
     {
-      child?: ExecaChildProcess
+      stop?: () => Promise<void>
       controller: AbortController
       cancelled: boolean
       publishing: boolean
@@ -153,22 +155,28 @@ export class ReportManager {
     root: string,
     entry: string,
     renderer?: ReportRenderer,
-    engine: LatexEngine = 'tectonic'
+    engine: LatexEngine = 'tectonic',
+    options: CompileOptions = {}
   ): Promise<ReportSnapshot> {
-    if (this.jobs.has(id))
+    const base = canonicalPath(root)
+    if (this.jobs.has(id) || this.activeRoots.has(base))
       return Promise.reject(new Error('Báo cáo đang được biên dịch. Hãy chờ hoặc hủy tác vụ hiện tại.'))
     const job = {
       cancelled: false,
       controller: new AbortController(),
-      child: undefined as ExecaChildProcess | undefined,
+      stop: undefined as (() => Promise<void>) | undefined,
       publishing: false,
       done: undefined as unknown as Promise<ReportSnapshot>
     }
+    this.activeRoots.add(base)
     this.jobs.set(id, job)
     this.publish(id, {
       state: 'compiling',
       entry,
       issues: [],
+      hint: undefined,
+      builtWith: this.status(id).entry === entry ? this.status(id).builtWith : undefined,
+      buildMode: undefined,
       compiledAt: this.status(id).entry === entry ? this.status(id).compiledAt : undefined,
       error: undefined,
       errorLocation: undefined,
@@ -177,6 +185,8 @@ export class ReportManager {
     })
     job.done = (async () => {
       let temp: string | undefined
+      let cache: Awaited<ReturnType<typeof beginLatexBuild>> | undefined
+      let builtWith = 'Tectonic'
       let activeTimeoutMessage = 'Biên dịch quá 10 phút. Kiểm tra mạng và nội dung rồi thử lại.'
       const run = async (
         command: string,
@@ -187,8 +197,32 @@ export class ReportManager {
         mode: 'tectonic' | 'pandoc' = 'tectonic'
       ) => {
         activeTimeoutMessage = timeoutMessage
-        const child = execa(command, args, { cwd: root, buffer: false, reject: false, windowsHide: true, ...options })
-        job.child = child
+        const { timeout, ...spawnOptions } = options
+        const child = execa(command, args, {
+          cwd: root,
+          buffer: false,
+          reject: false,
+          windowsHide: true,
+          ...spawnOptions
+        })
+        // Stop latexmk and its children together before the cache lock is released.
+        let stopping: Promise<void> | undefined
+        const stop = () =>
+          (stopping ??= new Promise<void>((resolve) => {
+            if (!child.pid) return resolve()
+            treeKill(child.pid, 'SIGKILL', (error) => {
+              if (error) child.kill('SIGKILL')
+              resolve()
+            })
+          }))
+        job.stop = stop
+        let timedOut = false
+        const timer = timeout
+          ? setTimeout(() => {
+              timedOut = true
+              void stop()
+            }, timeout)
+          : undefined
         let stdoutBuf = ''
         let stderrBuf = ''
         const stderrLines: string[] = []
@@ -206,6 +240,7 @@ export class ReportManager {
         onTextData(child.stderr, (text) => pushLines(text, true))
         try {
           const result = await child
+          if (timedOut || result.timedOut) throw Object.assign(new Error(timeoutMessage), { timedOut: true })
           if (stdoutBuf.trim()) pushLines('\n', false)
           if (stderrBuf.trim()) pushLines('\n', true)
           if (!job.cancelled && result.exitCode !== 0) {
@@ -221,16 +256,21 @@ export class ReportManager {
             throw new Error(matched || fallbackStderr || failure)
           }
         } finally {
-          job.child = undefined
+          clearTimeout(timer)
+          job.stop = undefined
+          await stopping
         }
       }
       let logFile: string | undefined
-      const collectIssues = async () => {
+      const collectIssues = async (success = false) => {
         if (!logFile) return []
         const stat = await fs.lstat(logFile).catch(() => null)
         const extra =
           stat?.isFile() && stat.size < 4 * 1024 * 1024 ? await fs.readFile(logFile, 'utf8').catch(() => '') : ''
-        return latexIssues(root, entry, [...this.status(id).logs, ...extra.split(/\r?\n/)])
+        // latexmk stdout includes provisional undefined references from earlier passes.
+        // The final .log describes the PDF we actually publish.
+        const lines = extra.split(/\r?\n/)
+        return latexIssues(root, entry, success && cache && extra ? lines : [...this.status(id).logs, ...lines])
       }
       try {
         const input = reportEntry(root, entry)
@@ -250,8 +290,16 @@ export class ReportManager {
         const basename = path.basename(entry, path.extname(entry))
         if (!markdown) logFile = path.join(temp, basename + '.log')
         if (!markdown && isSystemEngine(engine)) {
-          const { binary, args, envPath } = latexmkCommand(engine, temp, input)
-          await mirrorSourceDirs(root, temp)
+          if (!options.installation) throw new Error('Hãy chọn bản TeX Live trước khi biên dịch.')
+          cache = await beginLatexBuild(base, entry, engine, options.installation, !!options.clean)
+          logFile = path.join(cache.dir, basename + '.log')
+          await mirrorSourceDirs(root, cache.dir)
+          if (job.cancelled) return this.publish(id, { state: 'cancelled' })
+          const { binary, args, envPath, label } = latexmkCommand(engine, cache.dir, input, options.installation)
+          builtWith = engine + ' · ' + label
+          this.publish(id, {
+            logs: [builtWith, cache.mode === 'clean' ? 'Biên dịch từ đầu' : 'Dùng lại bộ nhớ đệm latexmk']
+          })
           await run(
             binary,
             args,
@@ -326,7 +374,7 @@ export class ReportManager {
           )
         }
         if (job.cancelled) return this.publish(id, { state: 'cancelled' })
-        const source = path.join(temp, usePandoc ? 'texput.pdf' : `${basename}.pdf`)
+        const source = path.join(cache?.dir ?? temp, usePandoc ? 'texput.pdf' : `${basename}.pdf`)
         const stat = await fs.lstat(source)
         if (!stat.isFile() || stat.size < 5 || stat.size > 50 * 1024 * 1024)
           throw new Error('PDF đầu ra trống hoặc vượt giới hạn 50 MB.')
@@ -343,13 +391,21 @@ export class ReportManager {
         // Do not follow a malicious destination symlink while replacing the old preview.
         if ((await fs.lstat(output).catch(() => undefined))?.isSymbolicLink())
           throw new Error('Đường dẫn PDF không hợp lệ.')
-        const issues = await collectIssues()
+        const issues = await collectIssues(true)
+        if (job.cancelled) return this.publish(id, { state: 'cancelled' })
+        const staged = path.join(temp, path.basename(source))
+        if (cache) {
+          await fs.copyFile(source, staged, fs.constants.COPYFILE_EXCL)
+        }
         if (job.cancelled) return this.publish(id, { state: 'cancelled' })
         job.publishing = true
-        if (!markdown) await saveSync(source, output).catch(() => {})
-        await fs.rename(source, output)
+        if (!markdown) await saveSync(staged, output, source).catch(() => {})
+        await fs.rename(staged, output)
+        await cache?.commit().catch(() => {})
         return this.publish(id, {
           state: 'ready',
+          builtWith: markdown ? undefined : builtWith,
+          buildMode: cache?.mode,
           issues,
           compiledAt: Date.now(),
           error: undefined,
@@ -370,6 +426,10 @@ export class ReportManager {
             ? { state: 'cancelled', error: undefined, errorLocation: undefined }
             : {
                 state: 'error',
+                hint:
+                  logFile && !error.timedOut
+                    ? latexHint([...this.status(id).logs, ...issues.map((x) => x.message), error.message], engine)
+                    : undefined,
                 error: error.timedOut ? activeTimeoutMessage : first ? first.message : error.message,
                 issues,
                 errorLocation:
@@ -378,6 +438,7 @@ export class ReportManager {
         )
       } finally {
         if (temp) await fs.remove(temp).catch(() => {})
+        this.activeRoots.delete(base)
         this.jobs.delete(id)
       }
     })()
@@ -392,7 +453,7 @@ export class ReportManager {
     }
     job.cancelled = true
     job.controller.abort()
-    if (job.child?.pid) await new Promise<void>((resolve) => treeKill(job.child!.pid!, 'SIGKILL', () => resolve()))
+    await job.stop?.()
     await job.done
   }
   async release(id: string) {

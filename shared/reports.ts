@@ -31,9 +31,22 @@ export interface ReportSnapshot {
   errorLocation?: ReportErrorLocation
   warning?: string
   compiledAt?: number
+  builtWith?: string
+  buildMode?: 'incremental' | 'clean'
+  hint?: string
 }
 
+export interface TexInstallation {
+  id: string
+  label: string
+  engines: LatexEngine[]
+}
+export interface CompileOptions {
+  installation?: string
+  clean?: boolean
+}
 export interface CompilerInfo {
+  installations?: TexInstallation[]
   available: boolean
   version?: string
   engines?: LatexEngine[]
@@ -43,7 +56,13 @@ export interface ReportsAPI {
   compiler: () => Promise<CompilerInfo>
   installCompiler: () => Promise<CompilerInfo>
   status: (projectId: string) => Promise<ReportSnapshot>
-  compile: (projectId: string, entryFile: string, automatic?: boolean, engine?: LatexEngine) => Promise<ReportSnapshot>
+  compile: (
+    projectId: string,
+    entryFile: string,
+    automatic?: boolean,
+    engine?: LatexEngine,
+    options?: CompileOptions
+  ) => Promise<ReportSnapshot>
   cancel: (projectId: string) => Promise<void>
   latexPreview: (id: string, entry: string) => Promise<{ pdf: Uint8Array | null; points: SyncPoint[] }>
   readPdf: (projectId: string, entryFile: string, reference?: boolean) => Promise<Uint8Array | null>

@@ -35,8 +35,14 @@ const api = {
     compiler: () => ipcRenderer.invoke('reports:compiler'),
     installCompiler: () => ipcRenderer.invoke('reports:installCompiler'),
     status: (id: string) => ipcRenderer.invoke('reports:status', id),
-    compile: (id: string, entry: string, automatic = false, engine?: import('../shared/reports').LatexEngine) =>
-      ipcRenderer.invoke('reports:compile', id, entry, automatic, engine),
+    compile: (
+      id: string,
+      entry: string,
+      automatic = false,
+      engine?: import('../shared/reports').LatexEngine,
+      options?: import('../shared/reports').CompileOptions
+    ) =>
+      ipcRenderer.invoke('reports:compile', id, entry, automatic, engine, options),
     latexPreview: (id: string, entry: string) => ipcRenderer.invoke('reports:latexPreview', id, entry),
     cancel: (id: string) => ipcRenderer.invoke('reports:cancel', id),
     readPdf: (id: string, entry: string, reference = false) =>

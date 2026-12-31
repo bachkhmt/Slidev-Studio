@@ -90,7 +90,11 @@ The installers are not signed with a certificate yet, which is why your system a
 3. Press `Cmd/Ctrl + Enter` to compile. `main.tex` is the main file by default; change it under **Tệp chính**.
 4. Double-click the PDF to reach the source line, or use **Tới PDF** (go to PDF) for the other direction.
 
-Output can differ from Overleaf because TeX versions, fonts and packages differ.
+The editor suggests an engine from the main file (including a leading `% !TeX program = xelatex` directive). **Bộ biên dịch** and the TeX Live selector remember your choices per project. Installed versions are detected from PATH, MacTeX, and standard year directories under `~/texlive`, `/usr/local/texlive` or the Windows drive's `texlive` folder. The selected directory needs both the engine and `latexmk`. Restart Studio after installing a distribution.
+
+TeX Live builds run manually after approval. Studio keeps successful `latexmk` outputs in `~/.slidev-studio/latexmk-cache`, separately for each project, main file, engine and installation. Use **Biên dịch từ đầu** after changing packages or fonts, or if the output looks stale. A failed or cancelled run leaves the previous preview in place. Tectonic starts with fresh auxiliary files each time and reuses its package downloads.
+
+Output can differ from Overleaf because TeX versions, fonts and packages differ. Use a matching Biber for projects that use biblatex. Studio disables project `latexmkrc` and shell escape. The bundled Vietnamese templates use the T5 encoding and TeX Gyre Termes under pdfLaTeX. Existing copies of these templates are unchanged.
 
 ### Make slides
 

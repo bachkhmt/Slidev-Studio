@@ -51,6 +51,7 @@ export function useLatexProject(root: string, tree: FileNode[], file: string, co
       const path = documentKey(root + '/' + relative).normalize()
       const current = byName.get(path)
       if (!current || visited.has(path)) return
+      if (relative === entry) result.suggested = current.suggested
       visited.add(path)
       result.labels.push(...current.labels)
       let offset = 0

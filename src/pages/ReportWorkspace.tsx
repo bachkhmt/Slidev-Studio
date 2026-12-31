@@ -53,13 +53,21 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
   const [actionError, setActionError] = useState('')
   const [consoleOpen, setConsoleOpen] = useState(false)
   const engineKey = 'latex-engine-' + project.id
-  const [engine, setEngine] = useState<LatexEngine>('tectonic')
+  const versionKey = 'latex-installation-' + project.id
+  const [installation, setInstallation] = useState(() => localStorage.getItem(versionKey) || '')
+  const [engine, setEngine] = useState<LatexEngine>(() => {
+    const saved = localStorage.getItem(engineKey)
+    return !isMarkdown && saved && Object.keys(engineNames).includes(saved) ? (saved as LatexEngine) : 'tectonic'
+  })
+  const versions = compiler.installations || []
+  const live = installation ? versions.find((v) => v.id === installation) : versions[0]
+  const systemEngines = live?.engines ?? []
   const [points, setPoints] = useState<SyncPoint[]>([])
   const [target, setTarget] = useState<SyncPoint>()
   const [autoCompile, setAutoCompile] = useState(() =>
     isMarkdown ? !usesPandoc : localStorage.getItem('latex-auto-' + project.id) === 'yes'
   )
-  const available = engine === 'tectonic' ? compiler.available : !!compiler.engines?.includes(engine)
+  const available = engine === 'tectonic' ? compiler.available : systemEngines.includes(engine)
   const editorRef = useRef<EditorPaneHandle>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const initialPreview = useRef(false)
@@ -110,8 +118,6 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
         .then((info) => {
           if (mounted.current) {
             setCompiler(info)
-            const saved = localStorage.getItem(engineKey) as LatexEngine
-            if (!isMarkdown && info.engines?.includes(saved)) setEngine(saved)
           }
         })
         .catch((error) => {
@@ -163,7 +169,7 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
   }, [tab.activeFilePath])
 
   const compile = useCallback(
-    async (flush = true) => {
+    async (flush = true, clean = false) => {
       if (action.current) return null
       action.current = true
       setActionBusy(true)
@@ -174,21 +180,28 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
           await documents.flushProject(project.path)
           recordActiveRevision()
         }
-        const state = await api.reports.compile(project.id, tab.activeEntryFile, !flush, engine)
+        const state = await api.reports.compile(
+          project.id,
+          tab.activeEntryFile,
+          !flush,
+          engine,
+          engine === 'tectonic' ? undefined : { installation: live?.id, clean }
+        )
         if (mounted.current) {
           setSnapshot(state)
           if (state.state === 'error') setConsoleOpen(true)
         }
         return state
       } catch (error: any) {
-        if (mounted.current) setActionError(error.message)
+        if (mounted.current)
+          setActionError(error.message.replace(/^Error invoking remote method 'reports:compile': Error:\s*/, ''))
         return null
       } finally {
         action.current = false
         if (mounted.current) setActionBusy(false)
       }
     },
-    [project.id, project.path, tab.activeEntryFile, recordActiveRevision, engine]
+    [project.id, project.path, tab.activeEntryFile, recordActiveRevision, engine, live?.id]
   )
   useEffect(() => {
     if (isMarkdown || props.visible === false) return
@@ -508,21 +521,59 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
                 className="max-w-36 rounded border border-slate-700 bg-slate-800 px-2 py-1"
                 onChange={(event) => {
                   const value = event.target.value as LatexEngine
+                  if (value !== 'tectonic' && live) localStorage.setItem(versionKey, live.id)
                   localStorage.setItem(engineKey, value)
                   setEngine(value)
                 }}
               >
                 {(Object.keys(engineNames) as LatexEngine[]).map((name) => {
-                  const missing = name !== 'tectonic' && !compiler.engines?.includes(name)
+                  const missing = name !== 'tectonic' && !systemEngines.includes(name)
                   return (
                     <option key={name} value={name} disabled={missing}>
                       {engineNames[name]}
                       {missing ? ' · cần TeX Live + latexmk' : ''}
+                      {index.suggested === name ? ' · gợi ý' : ''}
                     </option>
                   )
                 })}
               </select>
             </label>
+            {(versions.length > 0 || installation) && (
+              <select
+                aria-label="Phiên bản TeX Live"
+                title={live?.label || 'Chọn lại bản TeX Live'}
+                value={live?.id ?? installation}
+                disabled={busy || checking || installing}
+                onChange={(e) => {
+                  setInstallation(e.target.value)
+                  localStorage.setItem(versionKey, e.target.value)
+                }}
+                className="max-w-36 rounded border border-slate-700 bg-slate-800 px-2 py-1"
+              >
+                {!live && (
+                  <option disabled value={installation}>
+                    Bản đã lưu bị thiếu
+                  </option>
+                )}
+                {versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {engine !== 'tectonic' && (
+              <button
+                onClick={() => void compile(true, true)}
+                disabled={busy || !available || checking}
+                className="rounded border border-slate-700 px-2 py-1 hover:bg-slate-800 disabled:opacity-50"
+              >
+                Biên dịch từ đầu
+              </button>
+            )}
+            {index.suggested && index.suggested !== engine && engine === 'tectonic' && (
+              <span className="text-sky-300">Gợi ý {engineNames[index.suggested]}</span>
+            )}
             <button
               onClick={toPdf}
               disabled={!points.length}
@@ -536,6 +587,11 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
               Tới PDF <ArrowRight size={14} />
             </button>
           </div>
+        )}
+        {!checking && engine !== 'tectonic' && !available && (
+          <p role="alert" className="px-4 py-2 text-xs text-amber-300">
+            Không tìm thấy {engineNames[engine]} và latexmk cùng bản cài. Chọn lại phiên bản TeX Live hoặc bộ biên dịch.
+          </p>
         )}
         {needsTectonic && engine === 'tectonic' && !checking && !compiler.available && (
           <div className="flex items-center justify-between gap-3 border-b border-blue-800 bg-blue-950/40 px-4 py-3 text-xs text-blue-100">
@@ -558,7 +614,10 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
             role="alert"
             className="flex items-start justify-between gap-3 border-b border-rose-800 bg-rose-950/40 px-4 py-2 text-xs text-rose-200 whitespace-pre-wrap"
           >
-            <span className="flex-1">{actionError || snapshot.error}</span>
+            <span className="flex-1">
+              {actionError || snapshot.error}
+              {!actionError && snapshot.hint && <strong className="mt-1 block">{snapshot.hint}</strong>}
+            </span>
             {snapshot.errorLocation && (
               <button onClick={gotoReportError} className="shrink-0 underline hover:text-white">
                 Đi tới dòng {snapshot.errorLocation.line}
@@ -578,14 +637,28 @@ export function ReportWorkspace(props: ProjectWorkspaceProps) {
         )}
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2 text-xs text-slate-400">
           <span>
+            {snapshot.builtWith && hasCompiledPdf && (
+              <span className="mr-2 text-slate-300">
+                {snapshot.builtWith}
+                {snapshot.buildMode === 'incremental'
+                  ? ' · Dùng cache'
+                  : snapshot.buildMode === 'clean'
+                    ? ' · Từ đầu'
+                    : ''}
+              </span>
+            )}
             {snapshot.state === 'compiling'
               ? reference && isMarkdown && !usesPandoc
                 ? `Đang tạo bản PDF từ ${tab.activeEntryFile}…`
-                : 'Đang biên dịch; giữ PDF thành công gần nhất.'
+                : pdf
+                  ? 'Đang biên dịch, giữ PDF thành công gần nhất.'
+                  : 'Đang biên dịch…'
               : snapshot.state === 'error' || snapshot.state === 'cancelled'
                 ? reference
                   ? 'Biên dịch chưa thành công; đang hiển thị bản xem trước mẫu.'
-                  : 'PDF của lần biên dịch thành công trước.'
+                  : pdf
+                    ? 'PDF của lần biên dịch thành công trước.'
+                    : 'Chưa có PDF'
                 : reference
                   ? isMarkdown && !usesPandoc
                     ? `Đang hiển thị bản xem trước mẫu; chỉnh sửa ${tab.activeEntryFile} hoặc bấm cập nhật PDF.`

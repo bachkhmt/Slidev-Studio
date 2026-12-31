@@ -2,116 +2,13 @@
 
 % ── Core packages ─────────────────────────────────────────────────────
 \usepackage{iftex}
-\ifPDFTeX
-  \usepackage[utf8]{inputenc}
-  \usepackage[T1]{fontenc}
-\fi
 \usepackage{mathptmx}
 \usepackage[english]{babel}
-
 \ifPDFTeX
-% Declare missing Vietnamese Unicode chars for pdflatex
-% (circumflex+tone combinations not in standard T1)
-\DeclareUnicodeCharacter{1EA6}{\`{\^A}}  % Ầ
-\DeclareUnicodeCharacter{1ED2}{\`{\^O}}  % Ồ
-\DeclareUnicodeCharacter{1EC4}{\~{\^E}}  % Ễ
-\DeclareUnicodeCharacter{1EC6}{\d{\^E}}  % Ệ
-\DeclareUnicodeCharacter{1EAB}{\~{\^a}}  % ẫ
-\DeclareUnicodeCharacter{1EA7}{\`{\^a}}  % ầ
-\DeclareUnicodeCharacter{1ED3}{\`{\^o}}  % ồ
-\DeclareUnicodeCharacter{1EC5}{\~{\^e}}  % ễ
-\DeclareUnicodeCharacter{1EC7}{\d{\^e}}  % ệ
-% Standard accented + Vietnamese base chars (T1 covers these)
-\DeclareUnicodeCharacter{00C0}{\`A}   % À
-\DeclareUnicodeCharacter{00C2}{\^A}   % Â
-\DeclareUnicodeCharacter{00C3}{\~A}   % Ã
-\DeclareUnicodeCharacter{00CA}{\^E}   % Ê
-\DeclareUnicodeCharacter{00D4}{\^O}   % Ô
-\DeclareUnicodeCharacter{00DA}{\'U}   % Ú
-\DeclareUnicodeCharacter{0102}{\u A}  % Ă
-\DeclareUnicodeCharacter{0103}{\u a}  % ă
-\DeclareUnicodeCharacter{01A0}{\H O}  % Ơ
-\DeclareUnicodeCharacter{01A1}{\H o}  % ơ
-\DeclareUnicodeCharacter{01AF}{\H U}  % Ư
-\DeclareUnicodeCharacter{01B0}{\H u}  % ư
-\DeclareUnicodeCharacter{0110}{\DJ}   % Đ
-\DeclareUnicodeCharacter{0111}{\dj}   % đ
-% Tones on base vowels
-\DeclareUnicodeCharacter{1EA0}{\d A}  % Ạ
-\DeclareUnicodeCharacter{1EA1}{\d a}  % ạ
-\DeclareUnicodeCharacter{1EB0}{\`{\u A}}  % Ằ
-\DeclareUnicodeCharacter{1EB1}{\`{\u a}}  % ằ
-\DeclareUnicodeCharacter{1EB2}{\h{\u A}}  % Ẳ
-\DeclareUnicodeCharacter{1EB3}{\h{\u a}}  % ẳ
-\DeclareUnicodeCharacter{1EB4}{\~{\u A}}  % Ẵ
-\DeclareUnicodeCharacter{1EB5}{\~{\u a}}  % ẵ
-\DeclareUnicodeCharacter{1EB6}{\d{\u A}}  % Ặ
-\DeclareUnicodeCharacter{1EB7}{\d{\u a}}  % ặ
-\DeclareUnicodeCharacter{1EAC}{\d{\^A}}   % Ậ
-\DeclareUnicodeCharacter{1EAD}{\d{\^a}}   % ậ
-\DeclareUnicodeCharacter{1EB8}{\d E}  % Ẹ
-\DeclareUnicodeCharacter{1EB9}{\d e}  % ẹ
-\DeclareUnicodeCharacter{1EBA}{\h E}  % Ẻ
-\DeclareUnicodeCharacter{1EBB}{\h e}  % ẻ
-\DeclareUnicodeCharacter{1EBC}{\~E}   % Ẽ
-\DeclareUnicodeCharacter{1EBD}{\~e}   % ẽ
-\DeclareUnicodeCharacter{1EBE}{\'{\^E}}   % Ế
-\DeclareUnicodeCharacter{1EBF}{\'{\^e}}   % ế
-\DeclareUnicodeCharacter{1EC0}{\`{\^E}}   % Ề
-\DeclareUnicodeCharacter{1EC1}{\`{\^e}}   % ề
-\DeclareUnicodeCharacter{1EC2}{\h{\^E}}   % Ể
-\DeclareUnicodeCharacter{1EC3}{\h{\^e}}   % ể
-\DeclareUnicodeCharacter{1EC8}{\h I}  % Ỉ
-\DeclareUnicodeCharacter{1EC9}{\h i}  % ỉ
-\DeclareUnicodeCharacter{1ECA}{\d I}  % Ị
-\DeclareUnicodeCharacter{1ECB}{\d i}  % ị
-\DeclareUnicodeCharacter{1ECC}{\d O}  % Ọ
-\DeclareUnicodeCharacter{1ECD}{\d o}  % ọ
-\DeclareUnicodeCharacter{1ECE}{\h O}  % Ỏ
-\DeclareUnicodeCharacter{1ECF}{\h o}  % ỏ
-\DeclareUnicodeCharacter{1ED0}{\'{\^O}}   % Ố
-\DeclareUnicodeCharacter{1ED1}{\'{\^o}}   % ố
-\DeclareUnicodeCharacter{1ED4}{\h{\^O}}   % Ổ
-\DeclareUnicodeCharacter{1ED5}{\h{\^o}}   % ổ
-\DeclareUnicodeCharacter{1ED6}{\~{\^O}}   % Ỗ
-\DeclareUnicodeCharacter{1ED7}{\~{\^o}}   % ỗ
-\DeclareUnicodeCharacter{1ED8}{\d{\^O}}   % Ộ
-\DeclareUnicodeCharacter{1ED9}{\d{\^o}}   % ộ
-\DeclareUnicodeCharacter{1EDA}{\'{\H O}}  % Ớ
-\DeclareUnicodeCharacter{1EDB}{\'{\H o}}  % ớ
-\DeclareUnicodeCharacter{1EDC}{\`{\H O}}  % Ờ
-\DeclareUnicodeCharacter{1EDD}{\`{\H o}}  % ờ
-\DeclareUnicodeCharacter{1EDE}{\h{\H O}}  % Ở
-\DeclareUnicodeCharacter{1EDF}{\h{\H o}}  % ở
-\DeclareUnicodeCharacter{1EE0}{\~{\H O}}  % Ỡ
-\DeclareUnicodeCharacter{1EE1}{\~{\H o}}  % ỡ
-\DeclareUnicodeCharacter{1EE2}{\d{\H O}}  % Ợ
-\DeclareUnicodeCharacter{1EE3}{\d{\H o}}  % ợ
-\DeclareUnicodeCharacter{1EE4}{\d U}  % Ụ
-\DeclareUnicodeCharacter{1EE5}{\d u}  % ụ
-\DeclareUnicodeCharacter{1EE6}{\h U}  % Ủ
-\DeclareUnicodeCharacter{1EE7}{\h u}  % ủ
-\DeclareUnicodeCharacter{1EE8}{\'{\H U}}  % Ứ
-\DeclareUnicodeCharacter{1EE9}{\'{\H u}}  % ứ
-\DeclareUnicodeCharacter{1EEA}{\`{\H U}}  % Ừ
-\DeclareUnicodeCharacter{1EEB}{\`{\H u}}  % ừ
-\DeclareUnicodeCharacter{1EEC}{\h{\H U}}  % Ử
-\DeclareUnicodeCharacter{1EED}{\h{\H u}}  % ử
-\DeclareUnicodeCharacter{1EEE}{\~{\H U}}  % Ữ
-\DeclareUnicodeCharacter{1EEF}{\~{\H u}}  % ữ
-\DeclareUnicodeCharacter{1EF0}{\d{\H U}}  % Ự
-\DeclareUnicodeCharacter{1EF1}{\d{\H u}}  % ự
-\DeclareUnicodeCharacter{1EF2}{\`Y}   % Ỳ
-\DeclareUnicodeCharacter{1EF3}{\`y}   % ỳ
-\DeclareUnicodeCharacter{1EF4}{\d Y}  % Ỵ
-\DeclareUnicodeCharacter{1EF5}{\d y}  % ỵ
-\DeclareUnicodeCharacter{1EF6}{\h Y}  % Ỷ
-\DeclareUnicodeCharacter{1EF7}{\h y}  % ỷ
-\DeclareUnicodeCharacter{1EF8}{\~Y}   % Ỹ
-\DeclareUnicodeCharacter{1EF9}{\~y}   % ỹ
-% Special dashes in titlepage
-\DeclareUnicodeCharacter{2014}{---}   % em dash
-\DeclareUnicodeCharacter{2015}{---}   % horizontal bar
+  \usepackage[utf8]{inputenc}
+  \usepackage[T5]{fontenc}
+  \usepackage{tgtermes}
+  \DeclareUnicodeCharacter{2015}{---}
 \else
 % Tectonic/XeLaTeX: an OpenType Times with every Vietnamese letter.
 \usepackage[no-math]{fontspec}
@@ -174,7 +71,41 @@
 
 % ── Code listings ─────────────────────────────────────────────────────
 \usepackage{listings}
-\ifPDFTeX\else
+\ifPDFTeX
+% Use T5 glyph numbers (vntex/t5uni.enc). UTF-8 active bytes on the
+% replacement side would recursively trigger listings' input handling.
+\lstset{literate=%
+  {à}{{\char160\relax}}1{á}{{\char161\relax}}1{ả}{{\char163\relax}}1{ã}{{\char162\relax}}1{ạ}{{\char164\relax}}1%
+  {ă}{{\char171\relax}}1{ằ}{{\char172\relax}}1{ắ}{{\char173\relax}}1{ẳ}{{\char175\relax}}1{ẵ}{{\char174\relax}}1%
+  {ặ}{{\char176\relax}}1{â}{{\char165\relax}}1{ầ}{{\char166\relax}}1{ấ}{{\char167\relax}}1{ẩ}{{\char169\relax}}1%
+  {ẫ}{{\char168\relax}}1{ậ}{{\char170\relax}}1{đ}{{\char31\relax}}1{è}{{\char177\relax}}1{é}{{\char178\relax}}1%
+  {ẻ}{{\char180\relax}}1{ẽ}{{\char179\relax}}1{ẹ}{{\char181\relax}}1{ê}{{\char182\relax}}1{ề}{{\char183\relax}}1%
+  {ế}{{\char184\relax}}1{ể}{{\char186\relax}}1{ễ}{{\char185\relax}}1{ệ}{{\char187\relax}}1{ì}{{\char188\relax}}1%
+  {í}{{\char189\relax}}1{ỉ}{{\char191\relax}}1{ĩ}{{\char190\relax}}1{ị}{{\char224\relax}}1{ò}{{\char225\relax}}1%
+  {ó}{{\char226\relax}}1{ỏ}{{\char228\relax}}1{õ}{{\char227\relax}}1{ọ}{{\char229\relax}}1{ô}{{\char230\relax}}1%
+  {ồ}{{\char231\relax}}1{ố}{{\char232\relax}}1{ổ}{{\char234\relax}}1{ỗ}{{\char233\relax}}1{ộ}{{\char235\relax}}1%
+  {ơ}{{\char236\relax}}1{ờ}{{\char237\relax}}1{ớ}{{\char238\relax}}1{ở}{{\char240\relax}}1{ỡ}{{\char239\relax}}1%
+  {ợ}{{\char241\relax}}1{ù}{{\char242\relax}}1{ú}{{\char243\relax}}1{ủ}{{\char245\relax}}1{ũ}{{\char244\relax}}1%
+  {ụ}{{\char246\relax}}1{ư}{{\char247\relax}}1{ừ}{{\char248\relax}}1{ứ}{{\char249\relax}}1{ử}{{\char251\relax}}1%
+  {ữ}{{\char250\relax}}1{ự}{{\char252\relax}}1{ỳ}{{\char253\relax}}1{ý}{{\char254\relax}}1{ỷ}{{\char27\relax}}1%
+  {ỹ}{{\char255\relax}}1{ỵ}{{\char29\relax}}1{À}{{\char128\relax}}1{Á}{{\char129\relax}}1{Ả}{{\char131\relax}}1%
+  {Ã}{{\char130\relax}}1{Ạ}{{\char132\relax}}1{Ă}{{\char139\relax}}1{Ằ}{{\char140\relax}}1{Ắ}{{\char141\relax}}1%
+  {Ẳ}{{\char143\relax}}1{Ẵ}{{\char142\relax}}1{Ặ}{{\char144\relax}}1{Â}{{\char133\relax}}1{Ầ}{{\char134\relax}}1%
+  {Ấ}{{\char135\relax}}1{Ẩ}{{\char137\relax}}1{Ẫ}{{\char136\relax}}1{Ậ}{{\char138\relax}}1{Đ}{{\char30\relax}}1%
+  {È}{{\char145\relax}}1{É}{{\char146\relax}}1{Ẻ}{{\char148\relax}}1{Ẽ}{{\char147\relax}}1{Ẹ}{{\char149\relax}}1%
+  {Ê}{{\char150\relax}}1{Ề}{{\char151\relax}}1{Ế}{{\char152\relax}}1{Ể}{{\char154\relax}}1{Ễ}{{\char153\relax}}1%
+  {Ệ}{{\char155\relax}}1{Ì}{{\char156\relax}}1{Í}{{\char157\relax}}1{Ỉ}{{\char159\relax}}1{Ĩ}{{\char158\relax}}1%
+  {Ị}{{\char192\relax}}1{Ò}{{\char193\relax}}1{Ó}{{\char194\relax}}1{Ỏ}{{\char196\relax}}1{Õ}{{\char195\relax}}1%
+  {Ọ}{{\char197\relax}}1{Ô}{{\char198\relax}}1{Ồ}{{\char199\relax}}1{Ố}{{\char200\relax}}1{Ổ}{{\char202\relax}}1%
+  {Ỗ}{{\char201\relax}}1{Ộ}{{\char203\relax}}1{Ơ}{{\char204\relax}}1{Ờ}{{\char205\relax}}1{Ớ}{{\char206\relax}}1%
+  {Ở}{{\char208\relax}}1{Ỡ}{{\char207\relax}}1{Ợ}{{\char209\relax}}1{Ù}{{\char210\relax}}1{Ú}{{\char211\relax}}1%
+  {Ủ}{{\char213\relax}}1{Ũ}{{\char212\relax}}1{Ụ}{{\char214\relax}}1{Ư}{{\char215\relax}}1{Ừ}{{\char216\relax}}1%
+  {Ứ}{{\char217\relax}}1{Ử}{{\char219\relax}}1{Ữ}{{\char218\relax}}1{Ự}{{\char220\relax}}1{Ỳ}{{\char221\relax}}1%
+  {Ý}{{\char222\relax}}1{Ỷ}{{\char26\relax}}1{Ỹ}{{\char223\relax}}1{Ỵ}{{\char28\relax}}1%
+}
+% pdfTeX still scans the skipped branch and rejects its NUL terminator.
+\begingroup\catcode0=12\relax
+\else
 % listings only knows 8-bit letters; register the Vietnamese ones so they keep their order.
 \makeatletter
 \lst@InputCatcodes
@@ -195,6 +126,7 @@
 \lst@RestoreCatcodes
 \makeatother
 \fi
+\ifPDFTeX\endgroup\fi
 \usepackage{amsmath,amssymb,booktabs,array,tabularx,url}
 % Colour palette — clean on white, high contrast, black-ink-friendly
 \definecolor{codebg}{RGB}{248,248,248}       % near-white background

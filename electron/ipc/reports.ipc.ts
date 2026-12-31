@@ -1,3 +1,4 @@
+import type { CompileOptions } from '../../shared/reports'
 import { ipcMain, BrowserWindow, dialog } from 'electron'
 import fs from 'fs-extra'
 import path from 'path'
@@ -30,7 +31,10 @@ export function registerReportsIpc() {
     })
   }
   const approved = new Set<string>()
-  handle('reports:compiler', async () => ({ ...(await compilerRuntime.info()), engines: texLive().engines }))
+  handle('reports:compiler', async () => {
+    const { installations, engines } = texLive()
+    return { ...(await compilerRuntime.info()), engines, installations }
+  })
   handle('reports:latexPreview', async (_event, id: string, entry: string) => {
     const project = projectFor(id, entry)
     if (project.kind !== 'latex') throw new Error('Cần dự án LaTeX.')
@@ -45,14 +49,27 @@ export function registerReportsIpc() {
   })
   handle(
     'reports:compile',
-    async (event, id: string, entry: string, automatic = false, engine: unknown = 'tectonic') => {
+    async (
+      event,
+      id: string,
+      entry: string,
+      automatic = false,
+      engine: unknown = 'tectonic',
+      options: CompileOptions = {}
+    ) => {
       const project = projectFor(id, entry)
+      if (!options || (options.installation !== undefined && typeof options.installation !== 'string'))
+        throw new Error('Bản TeX Live không hợp lệ.')
+      const clean = options.clean === true
       if (engine !== 'tectonic') {
+        const live = texLive(options.installation)
+        if (options.installation !== undefined && !live.binary)
+          throw new Error('Không tìm thấy bản TeX Live đã chọn. Hãy chọn lại bộ biên dịch.')
         if (
           !isSystemEngine(engine) ||
           project.kind !== 'latex' ||
           automatic !== false ||
-          !texLive().engines.includes(engine)
+          !live.engines.includes(engine)
         )
           throw new Error('TeX Live chỉ dùng khi biên dịch thủ công với bộ biên dịch đã cài.')
         const root = canonicalPath(project.path)
@@ -71,7 +88,7 @@ export function registerReportsIpc() {
           if (canonicalPath(projectFor(id, entry).path) !== root) throw new Error('Thư mục dự án đã thay đổi.')
           approved.add(root)
         }
-        return reportManager.compile(id, root, entry, undefined, engine)
+        return reportManager.compile(id, root, entry, undefined, engine, { installation: live.id, clean })
       }
       // Pandoc reports can contain raw TeX. Compile them only after an explicit action.
       if (project.reportRenderer === 'pandoc-latex' && automatic) return reportManager.status(id)

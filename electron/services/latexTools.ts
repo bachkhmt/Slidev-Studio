@@ -121,8 +121,8 @@ async function boundedFile(file: string) {
 }
 
 // Keep the compressed map with a PDF fingerprint. A missing or interrupted update cannot pair different builds.
-export async function saveSync(source: string, output: string) {
-  const compressed = await boundedFile(source.replace(/\.pdf$/, '.synctex.gz'))
+export async function saveSync(source: string, output: string, mapSource = source) {
+  const compressed = await boundedFile(mapSource.replace(/\.pdf$/, '.synctex.gz'))
   const temp = source + '.sync'
   await fs.writeFile(temp, Buffer.concat([digest(await fs.readFile(source)), compressed]), { flag: 'wx' })
   await fs.rename(temp, output + '.sync')
@@ -136,4 +136,48 @@ export async function loadSync(root: string, output: string, pdf: Uint8Array) {
   } catch {
     return []
   }
+}
+
+// Keep raw diagnostics and their source locations. A hint is only supplementary.
+export function latexHint(lines: string[], engine: string) {
+  const text = lines
+    .filter((line) => !/^Running |^Latexmk: applying rule|^Package epstopdf Warning: Shell escape/i.test(line))
+    .join('\n')
+  if (/fontspec.*(?:requires|either XeTeX)|requires (?:either )?XeTeX|cannot-use-pdftex/i.test(text))
+    return 'Tài liệu dùng fontspec. Hãy chọn XeLaTeX hoặc LuaLaTeX.'
+  const file = text.match(
+    /File\s+[\x60'"]?([^'"\x60\n]{1,120}\.(?:sty|cls|bst|def))['"]?\s+not found|unable to open ["']?([^'"\n]{1,120}\.(?:sty|cls|bst|def))["']?/i
+  )
+  if (file)
+    return (
+      'Thiếu ' +
+      (file[1] || file[2]) +
+      '. Kiểm tra tên tệp và thư mục dự án. ' +
+      (engine === 'tectonic'
+        ? 'Kiểm tra mạng để tải gói hoặc thử TeX Live.'
+        : 'Cài gói chứa tệp này cho bản TeX Live đã chọn.')
+    )
+  if (
+    /fontspec error|font .{0,150}(?:cannot be found|not (?:found|loadable))|could not resolve font|failed to find font/i.test(
+      text
+    )
+  )
+    return 'Không nạp được phông chữ. Kiểm tra tên phông, tệp .otf/.ttf hoặc cài phông được yêu cầu rồi biên dịch từ đầu.'
+  if (
+    /(?:biber|\.bcf\b)[^\n]{0,160}(?:not found|no such file|failed|incompatible|cannot find|version mismatch|not recognized|could not|unable to|non-zero|did not succeed|error code)|(?:failed|error|cannot find|could not|unable to|please .*run)[^\n]{0,120}\bbiber\b/i.test(
+      text
+    ) ||
+    /running .*biber[^\n]*\n(?:error: )?(?:no such file|permission denied)/i.test(lines.join('\n'))
+  )
+    return 'Kiểm tra Biber, phiên bản biblatex và đường dẫn .bib. Chọn TeX Live có Biber tương thích rồi biên dịch từ đầu.'
+  if (/requires? (?:the )?.*shell.escape|pygmentize|latexminted|package minted error/i.test(text))
+    return 'Studio tắt shell escape. Dùng listings hoặc chuẩn bị sẵn kết quả của công cụ ngoài.'
+  if (/undefined control sequence/i.test(text))
+    return 'Kiểm tra tên lệnh, gói khai báo lệnh và phiên bản .cls hoặc .sty mà mẫu yêu cầu.'
+  const tool = text.match(
+    /\b(bibtex|makeindex|makeglossaries|xindy|epstopdf|xdvipdfmx|perl|latexmk|gswin64c|gs)\b[^\n]{0,120}(?:not found|not recognized|no such file|failed|cannot find|not installed|ENOENT)/i
+  )
+  if (tool) return 'Kiểm tra công cụ ' + tool[1] + ' trong PATH của bản TeX Live đã chọn và xem nhật ký.'
+  if (/file .{1,140} not found|I can't find file|couldn't open database file/i.test(text))
+    return 'Kiểm tra đường dẫn tương đối từ thư mục gốc, tên tệp và chữ hoa, chữ thường.'
 }
