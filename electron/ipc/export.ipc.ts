@@ -2,11 +2,14 @@ import { taskRegistry, runTaskProcess } from '../services/taskRegistry'
 import { processManager } from '../services/processManager'
 import { ipcMain, BrowserWindow } from 'electron'
 import { execa } from 'execa'
+import os from 'os'
 import path from 'path'
 import fs from 'fs-extra'
+import { createRequire } from 'node:module'
 import { projectStore } from '../services/projectStore'
 import { buildEnv } from '../utils/env'
 import { assertInsideAllowedRoot, assertRegisteredProjectRoot } from '../utils/pathGuard'
+import { canonicalPath, samePath } from '../utils/path'
 import { installQueue } from '../services/installQueue'
 import { resolveSlidevRunner } from '../utils/slidevRunner'
 
@@ -79,7 +82,7 @@ function outputPathFor(format: ExportFormat, outputBase: string): string {
 
 function resolveProjectOutputDir(projectPath: string, outputDir?: string, fallback = 'export'): string {
   if (!outputDir) return path.join(projectPath, fallback)
-  if (outputDir === 'project/export') return path.join(projectPath, 'export')
+  if (outputDir === 'project/export') return path.join(projectPath, fallback === 'dist' ? 'dist' : 'export')
   if (path.isAbsolute(outputDir)) return path.resolve(outputDir)
   const relative = outputDir.startsWith('project/') ? outputDir.slice('project/'.length) : outputDir
   const resolved = path.resolve(projectPath, relative || fallback)
@@ -88,6 +91,67 @@ function resolveProjectOutputDir(projectPath: string, outputDir?: string, fallba
     throw new Error('Thư mục xuất tương đối phải nằm bên trong dự án')
   }
   return resolved
+}
+
+function validateOutputDestination(projectPath: string, entryFile: string, expectedOut: string): void {
+  const resolvedProject = canonicalPath(projectPath)
+  const resolvedOut = canonicalPath(expectedOut)
+  const fsRoot = path.parse(resolvedOut).root
+  const configDir = projectStore.getConfigDir?.()
+  if (
+    samePath(resolvedOut, fsRoot) ||
+    samePath(resolvedOut, os.homedir()) ||
+    (configDir && samePath(resolvedOut, configDir))
+  ) {
+    throw new Error('Không được xuất trực tiếp vào thư mục gốc hệ thống hoặc thư mục cấu hình')
+  }
+  const outputRelative = path.relative(resolvedOut, resolvedProject)
+  if (
+    !outputRelative ||
+    (outputRelative !== '..' && !outputRelative.startsWith(`..${path.sep}`) && !path.isAbsolute(outputRelative)) ||
+    samePath(resolvedOut, path.join(resolvedProject, entryFile))
+  ) {
+    throw new Error('Thư mục/tệp xuất không được ghi đè nguồn dự án')
+  }
+  // Only check protected project folders when the destination actually lies inside this project.
+  const relFromProject = path.relative(resolvedProject, resolvedOut)
+  const isInsideProject =
+    relFromProject &&
+    relFromProject !== '..' &&
+    !relFromProject.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relFromProject)
+  if (
+    isInsideProject &&
+    relFromProject
+      .split(path.sep)
+      .some((part) => ['.git', 'node_modules', 'setup', 'components', 'public'].includes(part))
+  ) {
+    throw new Error('Không được xuất đè lên tài nguyên dự án')
+  }
+}
+
+function hasPlaywrightChromium(projectPath: string): { ok: boolean; cliPath?: string } {
+  const pkgAnchor = path.join(projectPath, 'package.json')
+  try {
+    const req = createRequire(fs.existsSync(pkgAnchor) ? pkgAnchor : path.join(projectPath, 'index.js'))
+    for (const pkg of ['playwright-chromium', 'playwright']) {
+      try {
+        const mod = req(pkg) as { chromium?: { executablePath?: () => string } }
+        const execPath = mod?.chromium?.executablePath?.()
+        if (execPath && fs.existsSync(execPath)) return { ok: true }
+      } catch {
+        // try next package
+      }
+    }
+    try {
+      const cliPath = req.resolve('playwright-core/cli.js')
+      return { ok: false, cliPath }
+    } catch {
+      return { ok: false }
+    }
+  } catch {
+    return { ok: false }
+  }
 }
 
 export async function runSingleExport(
@@ -114,10 +178,12 @@ export async function runSingleExport(
   const cliPrefix = runner.prefixArgs
   let args: string[]
   let expectedOut: string
+  let dirToEnsure: string | undefined
 
   if (format === 'build') {
     const outDir = resolveProjectOutputDir(projectPath, options.outputDir, 'dist')
     expectedOut = options.outputName ? path.join(outDir, safeOutputName(options.outputName, entryFile)) : outDir
+    validateOutputDestination(projectPath, entryFile, expectedOut)
     args = [
       ...cliPrefix,
       'build',
@@ -128,9 +194,10 @@ export async function runSingleExport(
     ]
   } else {
     const outDir = resolveProjectOutputDir(projectPath, options.outputDir)
-    await fs.mkdirp(outDir)
     const outputBase = path.join(outDir, safeOutputName(options.outputName, entryFile))
     expectedOut = outputPathFor(format, outputBase)
+    validateOutputDestination(projectPath, entryFile, expectedOut)
+    dirToEnsure = outDir
     args = [...cliPrefix, 'export', entryFile, '--format', format, '--output', outputBase]
 
     if (options.range?.trim()) args.push('--range', options.range.trim())
@@ -139,26 +206,13 @@ export async function runSingleExport(
     if (format === 'pdf' && options.range?.trim()) args.push('--per-slide')
     if (options.dark) args.push('--dark')
     if (typeof options.withClicks === 'boolean') args.push('--with-clicks', String(options.withClicks))
-    if (options.omitBackground) args.push('--omit-background')
+    if (format === 'png' && options.omitBackground) args.push('--omit-background')
     if (Number.isFinite(options.timeout) && options.timeout && options.timeout > 0) {
       args.push('--timeout', String(Math.floor(options.timeout)))
     }
   }
 
-  const outputRelative = path.relative(path.resolve(expectedOut), path.resolve(projectPath))
-  if (
-    !outputRelative ||
-    (!outputRelative.startsWith('..') && !path.isAbsolute(outputRelative)) ||
-    path.resolve(expectedOut) === path.resolve(projectPath, entryFile)
-  )
-    throw new Error('Thư mục/tệp xuất không được ghi đè nguồn dự án')
-  if (
-    path
-      .relative(projectPath, expectedOut)
-      .split(path.sep)
-      .some((part) => ['.git', 'node_modules', 'setup', 'components', 'public'].includes(part))
-  )
-    throw new Error('Không được xuất đè lên tài nguyên dự án')
+  if (dirToEnsure) await fs.mkdirp(dirToEnsure)
   emitLog(`[Export] Thực thi: ${cmd} ${args.join(' ')}`)
 
   try {
@@ -180,7 +234,7 @@ export async function runSingleExport(
 }
 
 export async function trustExport(projectPath: string, signal?: AbortSignal): Promise<{ ignoreScripts: boolean }> {
-  const project = projectStore.getProjects().find((item) => item.path === projectPath)
+  const project = projectStore.getProjects().find((item) => samePath(item.path, projectPath))
   if (!project) throw new Error('Dự án chưa được đăng ký')
   const trust = await processManager.requestInstallTrust(
     project.id,
@@ -267,8 +321,7 @@ export function registerExportIpc(): void {
 
   ipcMain.handle('export:checkDeps', async (_event, projectPath: string): Promise<{ ok: boolean }> => {
     projectPath = assertRegisteredProjectRoot(projectPath)
-    const packagePath = path.join(projectPath, 'node_modules', 'playwright-chromium', 'package.json')
-    return { ok: fs.existsSync(packagePath) }
+    return { ok: hasPlaywrightChromium(projectPath).ok }
   })
 
   ipcMain.handle('export:installDeps', async (event, projectPath: string): Promise<{ success: boolean }> => {
@@ -281,21 +334,39 @@ export function registerExportIpc(): void {
     emitLog('[Export] Đang cài playwright-chromium vào dự án...')
     const packageManager = projectStore.getSettings().server.packageManager
     const install = getInstallCommand(packageManager)
+    const env = buildEnv(projectStore.getSettings())
     const result = await taskRegistry.run(`export:${projectPath}`, event.sender, async (signal) => {
       const trust = await trustExport(projectPath, signal)
       return installQueue.run(
         `export:${projectPath}`,
-        () =>
-          runTaskProcess(
+        async () => {
+          const pkgResult = await runTaskProcess(
             install.command,
             [...install.args, ...(trust.ignoreScripts ? ['--ignore-scripts'] : [])],
-            { cwd: projectPath, env: buildEnv(projectStore.getSettings()) },
+            { cwd: projectPath, env },
             signal,
             emitLog
-          ),
+          )
+          if (pkgResult.exitCode !== 0) return pkgResult
+          const check = hasPlaywrightChromium(projectPath)
+          if (!check.ok && check.cliPath) {
+            emitLog('[Export] Đang tải trình duyệt Chromium cho Playwright...')
+            return runTaskProcess(
+              'node',
+              [check.cliPath, 'install', 'chromium'],
+              { cwd: projectPath, env },
+              signal,
+              emitLog
+            )
+          }
+          return pkgResult
+        },
         signal
       )
     })
+    if (result.exitCode === 0 && !hasPlaywrightChromium(projectPath).ok) {
+      throw new Error('Đã cài gói playwright-chromium nhưng chưa tìm thấy binary Chromium. Hãy thử cài lại hoặc bỏ --ignore-scripts.')
+    }
 
     if (result.exitCode !== 0) {
       const message = `${packageManager} install thất bại với mã lỗi ${result.exitCode}`

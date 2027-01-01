@@ -39,9 +39,17 @@ export function parseMarkdownReport(source: string): { metadata: MarkdownReportM
 }
 
 async function imageData(root: string, source: string): Promise<string> {
-  if (typeof source !== 'string' || !source || /^(?:[a-z][a-z0-9+.-]*:|[\\/])/i.test(source))
+  if (typeof source !== 'string' || !source)
     throw new Error('Ảnh báo cáo phải là đường dẫn tương đối trong dự án.')
-  const file = canonicalPath(path.resolve(root, source))
+  let decoded = source
+  try {
+    decoded = decodeURIComponent(source)
+  } catch {
+    throw new Error('Đường dẫn ảnh báo cáo không hợp lệ.')
+  }
+  if (!decoded || /^(?:[a-z][a-z0-9+.-]*:|[\\/])/i.test(decoded))
+    throw new Error('Ảnh báo cáo phải là đường dẫn tương đối trong dự án.')
+  const file = canonicalPath(path.resolve(root, decoded))
   const relative = path.relative(canonicalPath(root), file)
   if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Ảnh báo cáo nằm ngoài dự án.')
   const mime: Record<string, string> = {
@@ -59,21 +67,46 @@ async function imageData(root: string, source: string): Promise<string> {
   return `data:${type};base64,${(await fs.readFile(file)).toString('base64')}`
 }
 
-function addMath(md: ReturnType<typeof MarkdownIt>) {
-  md.inline.ruler.after('escape', 'report_math', (state, silent) => {
-    if (state.src[state.pos] !== '$' || state.src[state.pos + 1] === '$') return false
-    let end = state.pos + 1
-    while ((end = state.src.indexOf('$', end)) >= 0 && state.src[end - 1] === '\\') end++
-    if (end < 0 || end === state.pos + 1) return false
+function isEscaped(src: string, index: number): boolean {
+  let slashes = 0
+  for (let i = index - 1; i >= 0 && src[i] === '\\'; i--) slashes++
+  return slashes % 2 === 1
+}
+
+function addMath(md: ReturnType<typeof MarkdownIt>, onMath: () => void) {
+  md.inline.ruler.after('backticks', 'report_math', (state, silent) => {
+    const start = state.pos
+    if (state.src[start] !== '$' || state.src[start + 1] === '$') return false
+    const nextChar = state.src[start + 1]
+    if (!nextChar || /\s/.test(nextChar)) return false
+    let end = start + 1
+    while ((end = state.src.indexOf('$', end)) >= 0) {
+      if (!isEscaped(state.src, end)) break
+      end++
+    }
+    if (end < 0 || end === start + 1) return false
+    // Disallow whitespace immediately before closing `$` or a digit immediately after (e.g. "$5 and $10").
+    if (/\s/.test(state.src[end - 1])) return false
+    if (/\d/.test(state.src[end + 1] || '')) return false
     if (!silent) {
       const token = state.push('report_math', 'math', 0)
-      token.content = state.src.slice(state.pos + 1, end)
+      token.content = state.src.slice(start + 1, end)
     }
     state.pos = end + 1
     return true
   })
   md.block.ruler.before('fence', 'report_math_block', (state, start, end, silent) => {
     const line = state.src.slice(state.bMarks[start] + state.tShift[start], state.eMarks[start]).trim()
+    if (!line.startsWith('$$')) return false
+    // Support single-line display math: $$ ... $$
+    if (line.length > 4 && line.endsWith('$$')) {
+      if (silent) return true
+      const token = state.push('report_math_block', 'math', 0)
+      token.content = line.slice(2, -2).trim()
+      token.block = true
+      state.line = start + 1
+      return true
+    }
     if (line !== '$$') return false
     let close = start + 1
     while (close < end && state.src.slice(state.bMarks[close], state.eMarks[close]).trim() !== '$$') close++
@@ -86,14 +119,16 @@ function addMath(md: ReturnType<typeof MarkdownIt>) {
     return true
   })
   for (const type of ['report_math', 'report_math_block'])
-    md.renderer.rules[type] = (tokens, index) =>
-      katex.renderToString(tokens[index].content, {
+    md.renderer.rules[type] = (tokens, index) => {
+      onMath()
+      return katex.renderToString(tokens[index].content, {
         displayMode: type === 'report_math_block',
         throwOnError: false,
         trust: false,
         maxExpand: 1000,
         strict: false
       })
+    }
 }
 
 // A closing row that is bold throughout is a total: it gets its own rule, like \\midrule in the LaTeX report.
@@ -135,12 +170,33 @@ export async function markdownReportHtml(root: string, source: string): Promise<
   if (source.length > 2 * 1024 * 1024) throw new Error('Nội dung báo cáo vượt giới hạn 2 MB.')
   const { metadata: info, body } = parseMarkdownReport(source)
   const md = new MarkdownIt({ html: false, linkify: true, typographer: true })
-  addMath(md)
+  let hasMath = false
+  addMath(md, () => {
+    hasMath = true
+  })
+  const renderInlineSafe = (text: string): string => {
+    const inlineTokens = md.parseInline(text, {})
+    for (const parent of inlineTokens) {
+      if (!parent.children) continue
+      // Replace any embedded image tokens in headings/captions/TOC with their alt text so raw src URLs cannot violate CSP.
+      parent.children = parent.children.map((child) => {
+        if (child.type !== 'image') return child
+        child.type = 'text'
+        child.tag = ''
+        child.attrs = null
+        return child
+      })
+    }
+    return md.renderer.render(inlineTokens, md.options, {})
+  }
+  const tableCaptions = new Map<number, { id: string; html: string }>()
   md.renderer.rules.table_open = (tokens, index) => {
     let columns = 0
     for (let pos = index + 1; pos < tokens.length && tokens[pos].type !== 'tr_close'; pos++)
       if (tokens[pos].type === 'th_open') columns++
-    return `<table${columns >= 5 ? ' class="wide-table"' : ''}>`
+    const caption = tableCaptions.get(index)
+    const open = `<table${columns >= 5 ? ' class="wide-table"' : ''}>`
+    return caption ? `${open}<caption id="${caption.id}">${caption.html}</caption>` : open
   }
   const headings: Array<{ id: string; title: string; level: number; number: string }> = []
   const figures: Array<{ id: string; title: string }> = [],
@@ -165,8 +221,17 @@ export async function markdownReportHtml(root: string, source: string): Promise<
         const title = inline.content.replace(/^Table:\s*/i, '')
         const id = `table-${tables.length + 1}`
         tables.push({ id, title })
+        const captionHtml = `<b>Table</b> ${tables.length}: ${renderInlineSafe(title)}`
+        // Attach directly to the immediately following table_open token so orphan `Table:` paragraphs
+        // never swallow intervening prose into a later table's <caption>.
+        if (tokens[index + 3]?.type === 'table_open') {
+          tokens.splice(index, 3)
+          tableCaptions.set(index, { id, html: captionHtml })
+          index--
+          continue
+        }
         token.type = 'report_table_caption'
-        token.content = `<p class="caption" id="${id}"><b>Table</b> ${tables.length}: ${md.renderInline(title)}</p>`
+        token.content = `<p class="caption" id="${id}">${captionHtml}</p>`
         tokens.splice(index + 1, 2)
       } else if (inline.children?.length === 1 && inline.children[0].type === 'image') {
         const image = inline.children[0]
@@ -175,7 +240,7 @@ export async function markdownReportHtml(root: string, source: string): Promise<
         figures.push({ id, title })
         const data = await imageData(root, String(image.attrGet('src') || ''))
         token.type = 'report_figure'
-        token.content = `<figure id="${id}"><img src="${data}" alt="${escape(title)}"><figcaption><b>Figure</b> ${figures.length}: ${md.renderInline(title)}</figcaption></figure>`
+        token.content = `<figure id="${id}"><img src="${data}" alt="${escape(title)}"><figcaption><b>Figure</b> ${figures.length}: ${renderInlineSafe(title)}</figcaption></figure>`
         tokens.splice(index + 1, 2)
       }
     }
@@ -185,22 +250,35 @@ export async function markdownReportHtml(root: string, source: string): Promise<
   markTotalRows(tokens)
   md.renderer.rules.report_table_caption = (items, index) => items[index].content
   md.renderer.rules.report_figure = (items, index) => items[index].content
-  const content = md.renderer
-    .render(tokens, md.options, {})
-    .replace(
-      /<p class="caption" id="([^"]+)">([\s\S]*?)<\/p>\s*<table([^>]*)>/g,
-      '<table$3><caption id="$1">$2</caption>'
-    )
+  const content = md.renderer.render(tokens, md.options, {})
   const logo = await imageData(root, typeof info.logo === 'string' ? info.logo : 'image/hcmut.png')
-  const students = Array.isArray(info.students) ? info.students.slice(0, 20) : []
+  const students = Array.isArray(info.students)
+    ? (info.students as unknown[])
+        .slice(0, 20)
+        .map((student) => {
+          if (student && typeof student === 'object') {
+            const entry = student as { name?: unknown; id?: unknown }
+            return { name: String(entry.name ?? ''), id: entry.id != null ? String(entry.id) : undefined }
+          }
+          if (typeof student === 'string' && student.trim()) return { name: student.trim(), id: undefined }
+          return null
+        })
+        .filter((item): item is { name: string; id: string | undefined } => item !== null)
+    : []
   const list = (items: Array<{ id: string; title: string; level?: number; number?: string }>, numbered: boolean) =>
     items
       .map(
         (item, index) =>
-          `<div class="toc-row toc-${numbered ? item.level : 'list'}"><span class="toc-number">${numbered ? escape(item.number) : index + 1}</span><span class="toc-title">${md.renderInline(item.title)}</span><i></i><span data-page-target="${item.id}">1</span></div>`
+          `<div class="toc-row toc-${numbered ? item.level : 'list'}"><span class="toc-number">${numbered ? escape(item.number) : index + 1}</span><span class="toc-title">${renderInlineSafe(item.title)}</span><i></i><span data-page-target="${item.id}">1</span></div>`
       )
       .join('')
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'none'"><title>${escape(info.title || 'Report')}</title><style>${REPORT_CSS}${/report_math/.test(JSON.stringify(tokens)) ? await katexStyle() : ''}</style></head><body>
+  const contentsHtml = list(
+    headings.filter((heading) => heading.level <= 3),
+    true
+  )
+  const figuresHtml = list(figures, false)
+  const tablesHtml = list(tables, false)
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'none'"><title>${escape(info.title || 'Report')}</title><style>${REPORT_CSS}${hasMath ? await katexStyle() : ''}</style></head><body>
     <section class="sheet cover"><div class="cover-frame"></div><div class="cover-frame inner"></div>
       <div class="institution"><div>VIETNAM NATIONAL UNIVERSITY, HO CHI MINH CITY</div><div>HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY</div><div>FACULTY OF COMPUTER SCIENCE AND ENGINEERING</div></div>
       <img class="logo" src="${logo}" alt="HCMUT">
@@ -212,11 +290,8 @@ export async function markdownReportHtml(root: string, source: string): Promise<
       <table class="cover-details"><tbody><tr><th>CLASS:</th><td>${escape(info.class || '[Class]')}</td></tr><tr><th>SUPERVISOR:</th><td>${escape(info.supervisor || '[Supervisor Name]')}</td></tr><tr><td colspan="2" class="separator">— o0o —</td></tr>${students.map((student, index) => `<tr class="student"><th>${index === 0 ? 'STUDENT:' : ''}</th><td>${escape(student.name)} <span class="student-id">${escape(student.id || '[ID]')}</span></td></tr>`).join('')}</tbody></table>
       <div class="city">HO CHI MINH CITY, ${escape(info.date || '[Month Year]')}</div>
     </section>
-    <section class="sheet contents" data-number="i"><div class="page-content"><h1>Contents</h1>${list(
-      headings.filter((heading) => heading.level <= 3),
-      true
-    )}</div><footer>Page i/<span data-total>1</span></footer></section>
-    <section class="sheet lists" data-number="ii"><div class="page-content"><h1>List of Figures</h1>${list(figures, false)}<h1>List of Tables</h1>${list(tables, false)}</div><footer>Page ii/<span data-total>1</span></footer></section>
+    <section class="sheet contents" data-number="i"><div class="page-content"><h1>Contents</h1>${contentsHtml}</div><footer>Page i/<span data-total>1</span></footer></section>
+    <section class="sheet lists" data-number="ii"><div class="page-content"><h1>List of Figures</h1>${figuresHtml}<h1>List of Tables</h1>${tablesHtml}</div><footer>Page ii/<span data-total>1</span></footer></section>
     <div id="report-source">${content}</div></body></html>`
 }
 

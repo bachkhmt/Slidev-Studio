@@ -35,6 +35,7 @@ export function registerCloseCoordinator(onQuit: () => Promise<void>) {
     return ['save', 'discard', 'cancel'][response] || 'cancel'
   })
   const request = (win: BrowserWindow, action: 'window' | 'quit') => {
+    if (win.webContents.isCrashed?.()) return Promise.resolve(true)
     if (task) return task
     task = new Promise<boolean>((resolve) => {
       const id = randomUUID()
@@ -44,13 +45,22 @@ export function registerCloseCoordinator(onQuit: () => Promise<void>) {
         resolve,
         timer: setTimeout(() => {
           pending = undefined
-          resolve(false)
-          if (!win.isDestroyed())
-            void dialog.showMessageBox(win, {
+          if (win.isDestroyed()) {
+            resolve(true)
+            return
+          }
+          void dialog
+            .showMessageBox(win, {
               type: 'error',
               title: 'Chưa thể đóng',
-              message: 'Trình soạn thảo không phản hồi trong 10 giây. Ứng dụng vẫn mở để bảo vệ bản nháp.'
+              message: 'Trình soạn thảo không phản hồi trong 10 giây. Ứng dụng vẫn mở để bảo vệ bản nháp.',
+              buttons: ['Giữ mở', 'Vẫn đóng'],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true
             })
+            .then(({ response }) => resolve(response === 1))
+            .catch(() => resolve(false))
         }, 10000)
       }
       win.webContents.send('lifecycle:prepareClose', { requestId: id, action })

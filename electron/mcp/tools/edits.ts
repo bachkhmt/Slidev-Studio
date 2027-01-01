@@ -27,14 +27,36 @@ function requireWrite(context: McpServerContext, services: StudioToolServices) {
   return services.edits
 }
 
+function startsWithUnwrappedFrontmatter(next: string): boolean {
+  const match = /^([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(next)
+  if (!match) return false
+  const lines = match[1].replace(/\r\n/g, '\n').split('\n').filter((line, idx, arr) => idx < arr.length - 1 || line !== '')
+  if (!lines.length || !lines[0].trim()) return false
+  let sawKey = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (!sawKey && /^#{1,6}\s/.test(trimmed)) return false
+    if (trimmed.startsWith('#')) continue
+    if (/^[A-Za-z_][\w.-]*\s*:(?:\s|$)/.test(trimmed)) {
+      sawKey = true
+      continue
+    }
+    if (sawKey && (/^\s+/.test(line) || /^-\s+/.test(trimmed) || /^[\[{}\]]/.test(trimmed))) continue
+    return false
+  }
+  return sawKey
+}
+
 function replaceSlide(text: string, start: number, end: number, next: string): string {
   const lines = text.split(/(?<=\n)/)
   const prefix = lines.slice(0, start - 1).join('')
   const suffix = lines.slice(end).join('')
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const opening = /^\s*---[ \t]*\r?\n(?=[\s\S]*?^---[ \t]*\r?$)/m.exec(next)
-  const hasFrontmatter = opening?.index === 0
-  const replacement = (hasFrontmatter ? next.slice(opening[0].length) : next).replace(/\r?\n/g, newline)
+  const hasWrappedFrontmatter = opening?.index === 0
+  const hasFrontmatter = hasWrappedFrontmatter || startsWithUnwrappedFrontmatter(next)
+  const replacement = (hasWrappedFrontmatter ? next.slice(opening[0].length) : next).replace(/\r?\n/g, newline)
   const leadingBlank = !hasFrontmatter && !/^[ \t]*\r?\n/.test(replacement) ? newline : ''
   const trailingNewline = suffix && replacement && !replacement.endsWith('\n') ? newline : ''
   return prefix + leadingBlank + replacement + trailingNewline + suffix
@@ -72,10 +94,25 @@ async function save(
       })
     )
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Đang xử lý một thao tác cộng tác'))
-      throw new ToolError('COLLAB_BUSY', 'A collaboration operation is in progress; retry later.')
-    if (error instanceof Error && error.message.startsWith('BUSY:'))
-      throw new ToolError('BUSY', 'Another write holds the file lock; retry later.')
+    if (error instanceof ToolError) throw error
+    if (error instanceof Error) {
+      if (error.message.startsWith('Đang xử lý một thao tác cộng tác') || error.message.startsWith('Đang đồng bộ/gửi bài'))
+        throw new ToolError('COLLAB_BUSY', 'A collaboration operation is in progress; retry later.')
+      if (error.message.startsWith('BUSY:'))
+        throw new ToolError('BUSY', 'Another write holds the file lock; retry later.')
+      if (
+        error.message.includes('vượt giới hạn 2 MB') ||
+        error.message.includes('nhị phân') ||
+        error.message.includes('tệp văn bản')
+      )
+        throw new ToolError('INVALID_CONTENT', error.message)
+      if (
+        error.message.includes('section') ||
+        error.message.includes('đăng nhập GitHub') ||
+        error.message.includes('slides.md')
+      )
+        throw new ToolError('COLLAB_DENIED', error.message)
+    }
     throw error
   }
   edits.compileCheckpoints?.set(project.id, compileCheckpoint)

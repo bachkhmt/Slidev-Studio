@@ -26,41 +26,95 @@ function yamlErrorLine(source: string): number {
   return result
 }
 
+function startsAsFrontmatter(block: string[]): boolean {
+  if (!block.length) return false
+  // In Slidev, a blank line immediately after `---` always starts slide body, never frontmatter.
+  if (!block[0].trim()) return false
+  // Look at the first non-comment line; it must be a YAML key (not a Markdown heading, URL, or prose).
+  for (const line of block) {
+    const trimmed = line.trim()
+    if (!trimmed) return false
+    if (/^#{1,6}\s/.test(trimmed)) return false
+    if (trimmed.startsWith('#')) continue
+    return /^[A-Za-z_][\w.-]*\s*:(?:\s|$)/.test(trimmed)
+  }
+  return false
+}
+
+function isStrictFrontmatterBlock(block: string[]): boolean {
+  if (!startsAsFrontmatter(block)) return false
+  let sawKey = false
+  for (const line of block) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (!sawKey && /^#{1,6}\s/.test(trimmed)) return false
+    if (trimmed.startsWith('#')) continue
+    if (/^[A-Za-z_][\w.-]*\s*:(?:\s|$)/.test(trimmed)) {
+      sawKey = true
+      continue
+    }
+    if (sawKey && (/^\s+/.test(line) || /^-\s+/.test(trimmed) || /^[\[{}\]]/.test(trimmed))) continue
+    return false
+  }
+  return sawKey
+}
+
 export function checkSlideMarkdown(text: string): MarkdownGuardResult {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   let fence: { marker: string; length: number; line: number } | null = null
   const separators: number[] = []
   const codeMask: boolean[] = []
-  // One pass builds the code mask and the separator list; separators are only
-  // used after the unclosed-fence check below, so collecting them early is safe.
+  // One pass builds the code mask and separator list outside code fences.
   for (let i = 0; i < lines.length; i++) {
     codeMask[i] = Boolean(fence)
-    const match = lines[i].match(/^\s{0,3}(`{3,}|~{3,})/)
+    const line = lines[i]
+    const match = line.match(/^\s{0,3}(`{3,}|~{3,})/)
     if (match) {
       const marker = match[1][0]
       if (!fence) fence = { marker, length: match[1].length, line: i + 1 }
       else if (marker === fence.marker && match[1].length >= fence.length) fence = null
       continue
     }
-    if (!fence && /^\s*---\s*$/.test(lines[i])) separators.push(i)
+    if (!fence && /^\s*---\s*$/.test(line)) separators.push(i)
   }
   if (fence) return { ok: false, line: fence.line, reason: 'Code fence chưa được đóng' }
 
-  for (let i = 0; i + 1 < separators.length; i++) {
-    const start = separators[i]
-    const end = separators[i + 1]
-    const block = lines.slice(start + 1, end)
-    if (!block.some((line) => /^\s*[\w-]+\s*:/.test(line)) || !block.some((line) => line.trim())) continue
-    const errorLine = yamlErrorLine(block.join('\n'))
-    if (errorLine >= 0) return { ok: false, line: start + 2 + errorLine, reason: 'YAML trong frontmatter chưa hợp lệ' }
+  // Walk separators following Slidev's grammar:
+  // - Headmatter starts at line 0 if separators[0] === 0.
+  // - Each subsequent `---` starts a new slide; only if the immediately following block
+  //   begins with a YAML frontmatter key (no leading blank line) does it open per-slide
+  //   frontmatter, and the matching closing `---` is consumed so slide bodies are never parsed as YAML.
+  let sIdx = 0
+  if (separators[0] === 0) {
+    if (separators.length === 1) {
+      const trailing = lines.slice(1)
+      if (isStrictFrontmatterBlock(trailing)) {
+        return { ok: false, line: 1, reason: 'Frontmatter chưa được đóng bằng ---' }
+      }
+      sIdx = 1
+    } else {
+      const end = separators[1]
+      const block = lines.slice(1, end)
+      if (block.some((line) => line.trim())) {
+        const errorLine = yamlErrorLine(block.join('\n'))
+        if (errorLine >= 0) return { ok: false, line: 2 + errorLine, reason: 'YAML trong frontmatter chưa hợp lệ' }
+      }
+      sIdx = 2
+    }
   }
 
-  const lastSeparator = separators.at(-1)
-  if (lastSeparator !== undefined) {
-    const trailing = lines.slice(lastSeparator + 1)
-    const nonEmpty = trailing.filter((line) => line.trim() && !line.trim().startsWith('#'))
-    if (nonEmpty.length && nonEmpty.some((line) => /^\s*[\w-]+\s*:/.test(line))) {
-      return { ok: false, line: lastSeparator + 1, reason: 'Frontmatter chưa được đóng bằng ---' }
+  while (sIdx < separators.length) {
+    const start = separators[sIdx]
+    const nextSep = separators[sIdx + 1]
+    const block = lines.slice(start + 1, nextSep ?? lines.length)
+    if (nextSep !== undefined && startsAsFrontmatter(block)) {
+      const errorLine = yamlErrorLine(block.join('\n'))
+      if (errorLine >= 0) return { ok: false, line: start + 2 + errorLine, reason: 'YAML trong frontmatter chưa hợp lệ' }
+      sIdx += 2
+    } else if (nextSep === undefined && isStrictFrontmatterBlock(block)) {
+      return { ok: false, line: start + 1, reason: 'Frontmatter chưa được đóng bằng ---' }
+    } else {
+      sIdx += 1
     }
   }
 

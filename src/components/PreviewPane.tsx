@@ -87,6 +87,7 @@ export const PreviewPane = React.memo(
         setZoomFactor((value) => Math.min(2.5, Math.max(0.5, Math.round((value + direction * 0.1) * 100) / 100)))
       }, [])
       const [capabilities, setCapabilities] = useState<PreviewCapabilities | null>(null)
+      const [loadError, setLoadError] = useState<string | null>(null)
       const previousModeRef = useRef(settings.preview.navMode)
       const loadedUrlRef = useRef('')
       const assignedUrlRef = useRef('')
@@ -207,9 +208,18 @@ export const PreviewPane = React.memo(
         }
         const onReady = () => {
           domReadyRef.current = true
+          setLoadError(null)
           sendSettingsToGuest()
           guest.setAudioMuted(!latestRef.current.active)
           guest.send('studio:visibility', latestRef.current.active)
+        }
+        const onFailLoad = (event: any) => {
+          if (event?.isMainFrame === false || event?.errorCode === -3) return
+          setLoadError(event?.errorDescription || `Không tải được trang preview (mã ${event?.errorCode})`)
+        }
+        const onRenderGone = () => {
+          domReadyRef.current = false
+          setLoadError('Tiến trình hiển thị preview vừa dừng đột ngột.')
         }
         const onDestroyed = () => {
           domReadyRef.current = false
@@ -218,11 +228,15 @@ export const PreviewPane = React.memo(
         guest.addEventListener('ipc-message', onMessage)
         guest.addEventListener('did-start-navigation', onStartNavigation)
         guest.addEventListener('dom-ready', onReady)
+        guest.addEventListener('did-fail-load', onFailLoad)
+        guest.addEventListener('render-process-gone', onRenderGone)
         guest.addEventListener('destroyed', onDestroyed)
         return () => {
           guest.removeEventListener('ipc-message', onMessage)
           guest.removeEventListener('did-start-navigation', onStartNavigation)
           guest.removeEventListener('dom-ready', onReady)
+          guest.removeEventListener('did-fail-load', onFailLoad)
+          guest.removeEventListener('render-process-gone', onRenderGone)
           guest.removeEventListener('destroyed', onDestroyed)
           domReadyRef.current = false
           assignedUrlRef.current = ''
@@ -314,7 +328,13 @@ export const PreviewPane = React.memo(
         } else guest?.send?.('studio:goto', { no: fallback })
       }
       const handlePrevSlide = () => navigateByKey('Left', Math.max(1, currentSlide.no - 1))
-      const handleNextSlide = () => navigateByKey('Right', currentSlide.no + 1)
+      const handleNextSlide = () =>
+        navigateByKey(
+          'Right',
+          settings.preview.navMode === 'paged'
+            ? currentSlide.no + 1
+            : Math.min(Math.max(1, currentSlide.total), currentSlide.no + 1)
+        )
       const handleOpenExternal = () => url && window.open(url, '_blank')
       const handleOpenPresenter = () => url && window.open(presenterUrl(url, currentSlide.no), '_blank')
 
@@ -536,6 +556,32 @@ export const PreviewPane = React.memo(
                 >
                   Khởi động lại máy chủ
                 </button>
+              </div>
+            )}
+            {status === 'running' && loadError && (
+              <div
+                role="alert"
+                className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/95 p-6 text-center"
+              >
+                <AlertCircle className="h-8 w-8 text-amber-400" />
+                <p className="text-sm font-medium text-slate-200">{loadError}</p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => {
+                      setLoadError(null)
+                      handleReload()
+                    }}
+                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                  >
+                    Tải lại preview
+                  </button>
+                  <button
+                    onClick={onRetry}
+                    className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                  >
+                    Khởi động lại server
+                  </button>
+                </div>
               </div>
             )}
             {status === 'running' && url && preloadPath && (

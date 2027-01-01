@@ -1,139 +1,172 @@
 <div align="center">
 
-<img src="build/icon.png" alt="Slidev Studio" width="84" height="84" />
+<img src="build/icon.png" alt="Slidev Studio logo" width="96" height="96" />
 
 # Slidev Studio
 
-**Ứng dụng desktop để soạn bài thuyết trình [Slidev](https://sli.dev/), báo cáo học thuật A4 (Markdown & LaTeX), cộng tác nhóm qua GitHub và kết nối AI Agent qua MCP.**
+**Slides and academic reports, written and built on your own computer.**
 
-[![Validate CI](https://github.com/bachkhmt/Slidev-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/bachkhmt/Slidev-Studio/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.0.2-2563eb.svg)](https://github.com/bachkhmt/Slidev-Studio/releases)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22.12.0-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Electron](https://img.shields.io/badge/Electron-44-47848F.svg?logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+A desktop app for [Slidev](https://sli.dev/) presentations and LaTeX or Markdown reports.
 
-[Tải bản phát hành](https://github.com/bachkhmt/Slidev-Studio/releases) · [Tính năng](#tính-năng-chính) · [Setup](#cài-đặt-và-setup) · [Lệnh thường dùng](#đóng-gói-và-kiểm-thử) · [Tài liệu](#tài-liệu-chi-tiết)
+[![CI](https://github.com/bachkhmt/Slidev-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/bachkhmt/Slidev-Studio/actions/workflows/ci.yml)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555)
+![Electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-2ea44f)](CONTRIBUTING.md)
+
+[Download](https://github.com/bachkhmt/Slidev-Studio/releases) ·
+[Quick start](#quick-start) ·
+[Report a bug](https://github.com/bachkhmt/Slidev-Studio/issues) ·
+[Contribute](CONTRIBUTING.md)
+
+<br />
+
+<img src="docs/images/latex-workspace.png" alt="LaTeX workspace: file tree and outline, source editor, compiled PDF" width="860" />
 
 </div>
 
----
+## Table of contents
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="reports/exports/markdown/workspace.png" alt="Báo cáo Markdown A4" />
-      <br /><sub>Báo cáo Markdown A4 & xem trước PDF</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="reports/exports/latex/workspace.png" alt="Báo cáo LaTeX A4" />
-      <br /><sub>Báo cáo LaTeX A4 biên dịch bằng Tectonic</sub>
-    </td>
-  </tr>
-</table>
+- [About](#about)
+- [Features](#features)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [Development](#development)
+- [Known limitations](#known-limitations)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
-## Tính năng chính
+## About
 
-- **Soạn thảo & Xem trước trực tiếp:** Monaco Editor đóng gói ngoại tuyến (có Tìm kiếm & Thay thế, Auto-save Guard), xem trước Slidev qua Vite HMR với 3 chế độ (**Theo trang**, **Cuộn dọc**, **Cuộn ngang**), Presenter mode và **Click-to-Source** (`Alt + Click`).
-- **Đa dự án & Đa tab:** Mở thư mục có sẵn, clone Git hoặc khởi tạo từ **14 bộ mẫu** (10 mẫu Slidev gồm `hcmut-bach`, `git-collab`, `frankfurt-academic`…; 2 mẫu báo cáo Markdown A4 `dl-assignment-markdown`, `BK_style2_md`; 2 mẫu báo cáo LaTeX A4 `dl-assignment-report`, `BK_style2_latex`). Lưu bố cục chia khung theo từng dự án và tự quản lý tiến trình dev server.
-- **Báo cáo học thuật A4:** Xuất PDF A4 từ Markdown (HTML/CSS bằng Electron hoặc Pandoc + Tectonic) và LaTeX (Tectonic/XeTeX, tắt shell escape, hỗ trợ tiếng Việt Unicode), tự giữ bản PDF thành công gần nhất khi có lỗi.
-- **Tích hợp AI Agent (MCP):** Máy chủ MCP cục bộ trên `127.0.0.1` hỗ trợ đa provider (**Gemini CLI**, **Antigravity**, **ChatGPT Desktop / Codex**, **Claude Code / Desktop**, **OpenCode**, **VS Code / Copilot**, **Cursor / Windsurf**) qua Node STDIO shim, có cài tự động 1 chạm và ghi có bảo vệ (tắt ghi mặc định, kiểm tra SHA-256, không ghi đè bản nháp chưa lưu).
-- **Cộng tác GitHub & Xuất bản:** Chia slide theo từng section (`git-collab`) với OAuth Device Flow, Lưu nháp / Đồng bộ / Gửi PR ngay trong app; xuất **PDF**, **PNG**, **PPTX**, **Markdown** và **web tĩnh**.
+Slidev Studio is for students, lecturers and teams who prepare presentations and reports. You write in Markdown or LaTeX, see the result next to your text, and export a file to hand in or present. Projects are ordinary folders on your disk, and the app needs no account or server of its own.
 
----
+> [!NOTE]
+> The interface is in Vietnamese. Button names in this document are written as they appear on screen, with an English translation.
 
-## Cài đặt và Setup
+## Features
 
-### 1. Yêu cầu hệ thống
+| | |
+| :--- | :--- |
+| **Slidev presentations** | Live preview, presenter mode, `Alt + Click` on a slide to jump to its source. Export to PDF, PNG, PPTX, Markdown or a static website. |
+| **LaTeX reports** | Import an Overleaf `.zip`, compile with `Cmd/Ctrl + Enter`, jump between PDF and source (SyncTeX), outline across files, command completion, clickable error log. |
+| **Markdown reports** | A4 preview and PDF export. |
+| **Templates** | 14 starting points for slides, reports and teamwork. |
+| **Collaboration** | Give each member a section, then sync and open a pull request on GitHub from the app. |
+| **AI agents** | A local [MCP](https://modelcontextprotocol.io/) server for Claude, Codex, Gemini, Cursor, VS Code, OpenCode and others. Write access is off by default. |
 
-- **Node.js `>= 22.12.0`** (khuyến nghị **22 LTS**) và **npm**
-- **Git** (cần cho clone dự án và cộng tác GitHub)
-- **Hệ điều hành:** Windows x64, macOS 13+ (yêu cầu của Electron 44), hoặc Linux
-- **Tùy chọn:** **Pandoc** nếu dùng mẫu `BK_style2_md` (còn **Tectonic** cho LaTeX có thể cài trực tiếp trong app)
+## Installation
 
-> **Dùng ngay không cần build:** Tải bộ cài mới nhất tại [GitHub Releases](https://github.com/bachkhmt/Slidev-Studio/releases). Máy vẫn cần có Node.js & npm để chạy dev server cho dự án Slidev.
+### Installers
 
-### 2. Setup môi trường phát triển
+Download the latest version from [GitHub Releases](https://github.com/bachkhmt/Slidev-Studio/releases). If no release is listed yet, [run from source](#development).
+
+| System | File | First launch |
+| :--- | :--- | :--- |
+| macOS 13+ | `-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Drag into Applications, open once, then **System Settings → Privacy & Security → Open Anyway** |
+| Windows x64 | `.exe` | In the SmartScreen dialog choose **More info → Run anyway** |
+| Linux x64 | `.AppImage` | `chmod +x`, then run |
+
+The installers are not signed with a certificate yet, which is why your system asks for confirmation.
+
+### Optional tools
+
+| To use | Install |
+| :--- | :--- |
+| Slidev slides | [Node.js](https://nodejs.org/) 22.12 or newer (includes npm) |
+| LaTeX reports | Nothing. **Cài bộ biên dịch** (install compiler) downloads [Tectonic](https://tectonic-typesetting.github.io/); the first compile needs internet |
+| pdfLaTeX, XeLaTeX, LuaLaTeX | TeX Live with `latexmk` |
+| The `BK_style2_md` template | [Pandoc](https://pandoc.org/installing.html) |
+| Cloning and teamwork | Git |
+
+## Quick start
+
+### Write a report from Overleaf
+
+1. In Overleaf, download the project source as a `.zip`.
+2. Click **Nhập .zip từ Overleaf** (import Overleaf .zip) and pick the file. It is extracted into a new folder next to the `.zip`.
+3. Press `Cmd/Ctrl + Enter` to compile. `main.tex` is the main file by default; change it under **Tệp chính**.
+4. Double-click the PDF to reach the source line, or use **Tới PDF** (go to PDF) for the other direction.
+
+The editor suggests an engine from the main file (including a leading `% !TeX program = xelatex` directive). **Bộ biên dịch** and the TeX Live selector remember your choices per project. Installed versions are detected from PATH, MacTeX, and standard year directories under `~/texlive`, `/usr/local/texlive` or the Windows drive's `texlive` folder. The selected directory needs both the engine and `latexmk`. Restart Studio after installing a distribution.
+
+TeX Live builds run manually after approval. Studio keeps successful `latexmk` outputs in `~/.slidev-studio/latexmk-cache`, separately for each project, main file, engine and installation. Use **Biên dịch từ đầu** after changing packages or fonts, or if the output looks stale. A failed or cancelled run leaves the previous preview in place. Tectonic starts with fresh auxiliary files each time and reuses its package downloads.
+
+Output can differ from Overleaf because TeX versions, fonts and packages differ. Use a matching Biber for projects that use biblatex. Studio disables project `latexmkrc` and shell escape. The bundled Vietnamese templates use the T5 encoding and TeX Gyre Termes under pdfLaTeX. Existing copies of these templates are unchanged.
+
+### Make slides
+
+Choose **Tạo dự án mới** (new project) to start from a template, **Mở thư mục có sẵn** (open a folder) or **Clone từ Git** (clone from Git).
+
+### Connect an AI agent
+
+Click **Kết nối MCP** (connect MCP), turn the server on, pick your client, click **Tự động cài** (set up automatically) and restart the client. Enable **Cho phép agent ghi** (allow agent writes) only if the agent should edit files.
+
+### Work as a team
+
+Follow the [git-collab setup guide](electron/templates/git-collab/README.md) (Vietnamese).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["Interface<br/>React, Monaco, PDF.js"] <-->|IPC| Main["Electron main process"]
+  Agent["AI client"] -->|STDIO shim| MCP["MCP server<br/>127.0.0.1"]
+  MCP --> Main
+  Main --> Slidev["Slidev dev server"]
+  Main --> TeX["Tectonic / TeX Live"]
+  Main --> Git["Git and GitHub"]
+  Main --> Disk[("Project folders")]
+```
+
+```text
+electron/   main process: IPC, services, MCP server, templates
+src/        React + TypeScript interface
+shared/     types used by both
+tests/      Vitest unit tests and Playwright end-to-end tests
+scripts/    build, test and benchmark tools
+docs/       technical notes
+```
+
+## Development
+
+Requires Node.js 22.12 or newer and Git.
 
 ```bash
-# 1. Clone mã nguồn
 git clone https://github.com/bachkhmt/Slidev-Studio.git
 cd Slidev-Studio
-
-# 2. Cài đặt dependencies
 npm ci
-
-# 3. Khởi chạy chế độ phát triển
 npm run dev
 ```
 
-Kiểm tra nhanh mã nguồn và build sản phẩm vào `out/`:
-
-```bash
-npm run lint && npm run typecheck && npm test && npm run build
-npm run start # Mở bản vừa build
-```
-
-### 3. Setup các tính năng tùy chọn
-
-#### Báo cáo LaTeX & `BK_style2_md`
-1. Mở một dự án báo cáo LaTeX và bấm **Cài bộ biên dịch** để Studio tự tải & xác thực **Tectonic** (lưu tại `~/.slidev-studio/`). Lần biên dịch đầu cần Internet để tải gói TeX, các lần sau chạy offline.
-2. Nếu dùng mẫu `BK_style2_md`, cài thêm [Pandoc](https://pandoc.org/installing.html) trên máy rồi mở lại Studio.
-3. Khi mở dự án LaTeX có sẵn mà tệp chính không phải `main.tex` (hoặc thư mục có `package.json`), đặt tệp `studio-report.json` ở thư mục gốc:
-   ```json
-   { "version": 1, "kind": "latex", "mainFile": "report.tex" }
-   ```
-
-#### Kết nối AI Agent (MCP) — Gemini, ChatGPT/Codex, Claude, OpenCode, Cursor…
-1. Vào **Cài đặt → Agent (MCP)** hoặc bấm **Kết nối MCP** trên thanh công cụ và bật **Bật MCP server** (bật thêm **Cho phép agent ghi** nếu muốn agent sửa slide hoặc chạy preview).
-2. Chọn provider (**Codex / ChatGPT**, **Claude Code**, **Claude Desktop**, **Gemini CLI**, **Antigravity**, **OpenCode**, **VS Code / Copilot**, **Cursor / JSON chuẩn**).
-3. Bấm **Tự động cài** để Studio tự gộp cấu hình an toàn (có bản sao lưu) hoặc sao chép cấu hình/lệnh CLI, sau đó khởi động lại client để kết nối. Nhiều provider có thể kết nối song song cùng lúc.
-
-#### Cộng tác nhóm qua GitHub (`git-collab`)
-1. Điều phối tạo **GitHub OAuth App** có bật **Device Flow** và gửi Client ID cho nhóm.
-2. Thành viên đăng nhập GitHub tại màn hình chính của Studio (token lưu trong keychain/keyring hệ điều hành), mở repo và chọn section phụ trách. Xem chi tiết tại [git-collab/README.md](electron/templates/git-collab/README.md).
-
----
-
-## Đóng gói và Kiểm thử
-
-| Mục đích | Lệnh |
+| Task | Command |
 | :--- | :--- |
-| Chạy unit & component test | `npm test` |
-| Chuẩn bị & chạy Electron E2E | `npm run test:desktop:prepare && npm run test:e2e` |
-| Chuẩn bị Tectonic cho test LaTeX | `npm run build && npm run test:report:prepare` |
-| So khớp mẫu báo cáo với PDF gốc | `npm run check:templates` *(xuất báo cáo tại `.cache/template-check/index.html`)* |
-| Kiểm thử xuất PDF / PPTX / Web | `npm run test:export` |
-| Đo hiệu năng desktop | `npm run test:benchmark` |
-| Đóng gói Windows x64 (`.exe`) | `npm run build:win -- --publish never` |
-| Đóng gói macOS (`.dmg`, `.app`) | `npm run build:mac -- --publish never` |
-| Đóng gói Linux (`.AppImage`) | `npm run build:linux -- --publish never` |
+| Lint, type-check and test | `npm run lint && npm run typecheck && npm test` |
+| End-to-end tests | `npm run test:desktop:prepare && npm run test:e2e` |
+| Compare report templates with the original PDFs | `npm run check:templates` |
+| Package (run on the matching system) | `npm run build:mac`, `npm run build:win` or `npm run build:linux` |
 
-> Chạy lệnh đóng gói trên đúng hệ điều hành tương ứng; bản build xuất ra `dist/` ([electron-builder.yml](electron-builder.yml)). Quy trình ký mã & phát hành xem tại [docs/release.md](docs/release.md).
+Further reading, in Vietnamese: [desktop releases](docs/release.md), [preview debugging](docs/preview-debug.md), [teamwork with Git](HUONG_DAN_LAM_VIEC_NHOM_GIT.md) and the [verification report](reports/implementation.md).
 
----
+## Known limitations
 
-## Cấu trúc mã nguồn
+- The interface is available in Vietnamese only.
+- There is no project-wide search or spell checking yet.
+- Zip import accepts up to 100 MB (300 MB unpacked), without passwords.
+- Installers are not code-signed.
 
-```text
-Slidev-Studio/
-├── electron/
-│   ├── ipc/           # Xử lý IPC (projects, process, fs, scaffold, export, reports, collab, settings, mcp)
-│   ├── mcp/           # Máy chủ MCP cục bộ, STDIO config & 12 công cụ đọc/ghi có bảo vệ
-│   ├── services/      # ProcessManager, ReportManager, Scaffolder, MarkdownPdf, ReportPandoc, Collaboration…
-│   ├── templates/     # 14 bộ mẫu Slidev, báo cáo Markdown A4 và LaTeX A4
-│   └── utils/         # Atomic write, fileMutex, guardedWrite, pathGuard…
-├── src/               # Giao diện React + TypeScript (pages, components, hooks, state, themes)
-├── shared/            # Kiểu dữ liệu & hằng số dùng chung giữa Electron và Renderer
-├── scripts/           # Build MCP shim, chuẩn bị E2E, benchmark & bộ kiểm mẫu báo cáo (template-check)
-├── docs/              # Tài liệu kỹ thuật (preview debug, phát hành, thiết kế)
-├── reports/           # Báo cáo kiểm chứng, benchmark và ảnh giao diện
-└── tests/             # Vitest unit/component tests, fixtures & Playwright E2E
-```
+## Contributing
 
----
+Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start.
 
-## Tài liệu chi tiết
+## Security
 
-- **Mẫu báo cáo:** [dl-assignment-markdown](electron/templates/dl-assignment-markdown/README.md) · [BK_style2_md](electron/templates/BK_style2_md/README.md) · [dl-assignment-report](electron/templates/dl-assignment-report/README.md) · [BK_style2_latex](electron/templates/BK_style2_latex/README.md)
-- **Cộng tác nhóm:** [Thiết lập git-collab](electron/templates/git-collab/README.md) · [Hướng dẫn làm việc nhóm Git](HUONG_DAN_LAM_VIEC_NHOM_GIT.md)
-- **Kỹ thuật & Phát hành:** [Debug Preview](docs/preview-debug.md) · [Phát hành desktop](docs/release.md) · [Bộ kiểm mẫu báo cáo](docs/superpowers/specs/2026-12-25-template-checker-design.md) · [Báo cáo kiểm chứng](reports/implementation.md)
+LaTeX documents can read files on your computer, so compile only projects you trust with TeX Live. The app asks for confirmation before using it and turns shell escape off.
+
+If you find a vulnerability, do not post the details publicly. Open an issue asking the maintainer for a private channel.
+
+## License
+
+Released under the [MIT License](LICENSE). Dependencies and bundled third-party themes keep their own licenses.

@@ -199,7 +199,7 @@ export function McpConnectButton() {
             type="button"
             className={action}
             disabled={!ready || busy}
-            onClick={() => void changeEnabled(!enabled)}
+            onClick={() => void changeEnabled(status?.failed ? true : !enabled)}
           >
             {enabled ? (status?.failed ? 'Thử lại' : 'Tắt MCP') : 'Bật MCP'}
           </button>

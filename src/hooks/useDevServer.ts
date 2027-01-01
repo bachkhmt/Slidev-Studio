@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import api from '../ipc-client'
 import type { OpenTab } from '../pages/ProjectWorkspace'
 import type { PreviewPaneHandle } from '../components/PreviewPane'
+import { processStore } from '../state/processStore'
 type Restore = { projectId: string; suffix?: string; slideNo?: number }
 export function useDevServer(
   tab: OpenTab | undefined,
@@ -11,7 +12,7 @@ export function useDevServer(
   onRestartComplete: () => void
 ) {
   const [restoreTarget, setRestoreTarget] = useState<Restore | null>(null)
-  const [isRecompiling, setIsRecompiling] = useState(false)
+  const [recompilingProjectId, setRecompilingProjectId] = useState<string | null>(null)
   const pendingRestoreRef = useRef<Restore | null>(null)
   const projectId = tab?.project.id,
     projectPath = tab?.project.path,
@@ -19,17 +20,18 @@ export function useDevServer(
   const runServerAction = useCallback(
     async (action: 'start' | 'restart' | 'recompile', entryOverride?: string) => {
       if (!projectId || !projectPath || !entry) return
+      const targetId = projectId
       if (action !== 'start') {
         const slideNo = previewRef.current?.getCurrentSlideNo(),
           suffix = previewRef.current?.getCurrentSuffix() || undefined
-        pendingRestoreRef.current = restoreSlide && slideNo ? { projectId, slideNo, suffix } : null
+        pendingRestoreRef.current = restoreSlide && slideNo ? { projectId: targetId, slideNo, suffix } : null
         setRestoreTarget(null)
       }
-      if (action === 'recompile') setIsRecompiling(true)
-      onUpdateTab(projectId, { status: 'starting', error: undefined })
+      if (action === 'recompile') setRecompilingProjectId(targetId)
+      onUpdateTab(targetId, { status: 'starting', error: undefined })
       try {
-        const result = await api.process[action](projectId, projectPath, entryOverride || entry)
-        onUpdateTab(projectId, {
+        const result = await api.process[action](targetId, projectPath, entryOverride || entry)
+        onUpdateTab(targetId, {
           status: 'running',
           serverPort: result.port,
           serverUrl: result.url,
@@ -40,9 +42,15 @@ export function useDevServer(
       } catch (error) {
         pendingRestoreRef.current = null
         setRestoreTarget(null)
-        onUpdateTab(projectId, { status: 'error', error: (error as Error).message || 'Không thể khởi chạy Slidev' })
+        const message = (error as Error).message || 'Không thể khởi chạy Slidev'
+        const cancelled = (error as { code?: string })?.code === 'STOPPED_BY_USER' || /đã huỷ/i.test(message)
+        onUpdateTab(targetId, { status: cancelled ? 'stopped' : 'error', error: cancelled ? undefined : message })
+        const currentLive = processStore.getStatusSnapshot(targetId).status?.status
+        if (!cancelled && currentLive !== 'error' && currentLive !== 'stopped') {
+          processStore.setStatus({ projectId: targetId, status: 'error', error: message })
+        }
       } finally {
-        if (action === 'recompile') setIsRecompiling(false)
+        if (action === 'recompile') setRecompilingProjectId((current) => (current === targetId ? null : current))
       }
     },
     [projectId, projectPath, entry, previewRef, restoreSlide, onUpdateTab, onRestartComplete]
@@ -69,7 +77,7 @@ export function useDevServer(
     restartDevServer,
     recompileDevServer,
     stopDevServer,
-    isRecompiling,
+    isRecompiling: Boolean(projectId && recompilingProjectId === projectId),
     restoreComplete,
     activeRestoreTarget: restoreTarget?.projectId === projectId ? restoreTarget : null
   }

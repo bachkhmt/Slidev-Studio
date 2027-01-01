@@ -13,6 +13,9 @@ import {
 } from 'lucide-react'
 import { VirtualRows } from './VirtualRows'
 import type { FileNode } from '../ipc-client'
+import { documentKey } from '../state/documentStore'
+import { documents } from '../state/documents'
+import { modelCache } from '../state/modelCache'
 
 interface FileTreeProps {
   rootPath: string
@@ -56,14 +59,35 @@ export const FileTree = React.memo(
     useEffect(() => {
       const requestVersion = ++version.current
       const open = [...expandedRef.current]
-      void Promise.all(open.map((dir) => api.fs.listDir(dir).then((items) => [dir, items] as const, () => null))).then(
-        (loaded) => {
-          if (requestVersion !== version.current) return
-          const fresh = loaded.filter((entry): entry is readonly [string, FileNode[]] => !!entry)
-          setChildren(Object.fromEntries(fresh))
-          setExpanded(new Set(fresh.map(([dir]) => dir)))
+      if (!open.length) return
+      void Promise.all(
+        open.map((dir) =>
+          api.fs.listDir(dir).then(
+            (items) => [dir, items] as const,
+            () => [dir, null] as const
+          )
+        )
+      ).then((loaded) => {
+        if (requestVersion !== version.current) return
+        const removed = new Set<string>()
+        const updated: Record<string, FileNode[]> = {}
+        for (const [dir, items] of loaded) {
+          if (items) updated[dir] = items
+          else removed.add(dir)
         }
-      )
+        setChildren((prev) => {
+          const next = { ...prev, ...updated }
+          for (const dir of removed) delete next[dir]
+          return next
+        })
+        if (removed.size > 0) {
+          setExpanded((prev) => {
+            const next = new Set(prev)
+            for (const dir of removed) next.delete(dir)
+            return next
+          })
+        }
+      })
     }, [nodes])
     const rows: Array<{ node: FileNode; depth: number }> = []
     const walk = (items: FileNode[], depth: number) => {
@@ -112,19 +136,37 @@ export const FileTree = React.memo(
         setError('Nhập tên tệp hợp lệ')
         return
       }
+      setError('')
       setBusy(true)
       try {
         await flush()
+        if (operation === 'trash' || operation === 'rename') {
+          const unsaved = documents.dirtyUnder(target.path)
+          if (unsaved.length)
+            throw new Error(
+              `Còn thay đổi chưa lưu trong ${unsaved[0].split(/[\\/]/).pop()}. Hãy lưu hoặc xử lý xung đột trước.`
+            )
+        }
         const parent = target.path.replace(/\\/g, '/').split('/').slice(0, -1).join('/')
+        const activeKey = activeFilePath ? documentKey(activeFilePath) : ''
+        const targetKey = documentKey(target.path).replace(/\/$/, '')
+        const matchesTarget = activeKey === targetKey || activeKey.startsWith(`${targetKey}/`)
         if (operation === 'trash') {
           await api.fs.trash(target.path)
-          if (activeFilePath === target.path || activeFilePath?.startsWith(`${target.path}/`)) onSelectFile('')
+          documents.evictPath(target.path)
+          modelCache.release(target.path)
+          if (matchesTarget) onSelectFile('')
         } else if (operation === 'rename') {
           const destination = `${parent}/${name.trim()}`
           await api.fs.rename(target.path, destination)
-          if (activeFilePath === target.path) onSelectFile(destination)
-          else if (activeFilePath?.startsWith(`${target.path}/`))
-            onSelectFile(`${destination}${activeFilePath.slice(target.path.length)}`)
+          documents.evictPath(target.path)
+          modelCache.release(target.path)
+          if (activeKey === targetKey) onSelectFile(destination)
+          else if (activeKey.startsWith(`${targetKey}/`) && activeFilePath) {
+            const normActive = activeFilePath.replace(/\\/g, '/')
+            const normTarget = target.path.replace(/\\/g, '/').replace(/\/$/, '')
+            onSelectFile(`${destination}${normActive.slice(normTarget.length)}`)
+          }
           onRenamed(target.path, destination)
         } else
           await api.fs.create(`${target.isDirectory ? target.path : parent}/${name.trim()}`, operation === 'folder')
@@ -156,7 +198,7 @@ export const FileTree = React.memo(
         </div>
 
         {target && (
-          <div className="space-y-2 border-b border-slate-700 p-2 text-xs">
+          <div className="space-y-2 border-b border-slate-700 bg-slate-900 p-2 text-xs [&_button]:rounded [&_button]:border [&_button]:border-slate-700 [&_button]:px-2 [&_button]:py-1 [&_button:hover]:bg-slate-800">
             <p className="truncate" title={target.path}>
               {target.name || 'Thư mục dự án'}
             </p>
@@ -233,7 +275,7 @@ export const FileTree = React.memo(
                     title={node.path}
                     style={{ paddingLeft: depth * 14 + (node.isDirectory ? 8 : 20) }}
                     className={`flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-xs select-none transition-colors ${
-                      activeFilePath === node.path
+                      activeFilePath && documentKey(activeFilePath) === documentKey(node.path)
                         ? 'bg-blue-600/20 text-blue-400 font-semibold'
                         : 'text-slate-300 hover:bg-slate-800/60 hover:text-slate-100'
                     }`}

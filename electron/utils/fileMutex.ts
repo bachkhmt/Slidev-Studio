@@ -4,7 +4,8 @@
 const tails = new Map<string, Promise<void>>()
 
 function lockKey(key: string): string {
-  return process.platform === 'win32' ? key.replace(/\\/g, '/').toLowerCase() : key
+  const normalized = key.replace(/\\/g, '/')
+  return process.platform === 'win32' || process.platform === 'darwin' ? normalized.toLowerCase() : normalized
 }
 
 export function withFileLock<T>(key: string, fn: () => Promise<T>, timeoutMs = 5000): Promise<T> {

@@ -115,6 +115,35 @@ function fuzzyScorer(context: string, clicked: string): (line: string) => number
   }
 }
 
+const CODE_LANG_ALIASES: Record<string, string> = {
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  ts: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
+  py: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  yml: 'yaml',
+  md: 'markdown'
+}
+
+function normalizeCodeLang(raw: string | undefined): string {
+  if (!raw) return ''
+  const base = raw
+    .trim()
+    .replace(/\{[^}]*\}.*$/, '')
+    .split(/\s/)[0]
+    .toLowerCase()
+  return CODE_LANG_ALIASES[base] || base
+}
+
+function stripShikiMagic(line: string): string {
+  return line.replace(/\s*(?:\/\/|#|<!--)\s*\[!code\s+[^\]]+\]\s*(?:-->)?\s*$/, '')
+}
+
 const HIDDEN_BLOCK_END: Record<string, RegExp> = { script: /<\/script\s*>/i, style: /<\/style\s*>/i }
 
 export function locateSource(
@@ -134,14 +163,33 @@ export function locateSource(
   const scoreLine = fuzzyScorer(payload.context || '', payload.clickedText || '')
 
   // `hidden` is only read inside [from, to), so the scan stops at `to`. It must
-  // still start at line 0 because a block opened earlier carries over.
+  // still start at line 0 because a block opened earlier carries over — while
+  // ignoring tags/comments inside fenced code blocks.
   const hidden = new Set<number>()
   let hiddenBlock: string | null = null
+  let scanFence: { marker: string; size: number } | null = null
   const scanEnd = Math.min(to, lines.length)
   for (let index = 0; index < scanEnd; index++) {
     const line = lines[index]
+    if (!hiddenBlock) {
+      const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
+      if (fenceMatch) {
+        if (!scanFence) scanFence = { marker: fenceMatch[1][0], size: fenceMatch[1].length }
+        else if (fenceMatch[1][0] === scanFence.marker && fenceMatch[1].length >= scanFence.size) scanFence = null
+        continue
+      }
+      if (scanFence) continue
+    }
     const opening = line.match(/<(script|style)\b|<!--/i)
-    if (!hiddenBlock && opening) hiddenBlock = opening[1]?.toLowerCase() || 'comment'
+    if (!hiddenBlock && opening) {
+      const blockKind = opening[1]?.toLowerCase() || 'comment'
+      if (blockKind === 'comment' && line.includes('-->')) {
+        // Inline comment on a single line: only hide the line if nothing visible sits outside comments.
+        if (!line.replace(/<!--[\s\S]*?-->/g, '').trim()) hidden.add(index)
+        continue
+      }
+      hiddenBlock = blockKind
+    }
     if (hiddenBlock) {
       hidden.add(index)
       if (hiddenBlock === 'comment' ? line.includes('-->') : HIDDEN_BLOCK_END[hiddenBlock].test(line))
@@ -150,12 +198,14 @@ export function locateSource(
   }
   if (payload.kind === 'code') {
     const fences = fenceLocations(lines.slice(from, to)).filter((f) => !hidden.has(from + f.open))
-    const language = (f: { open: number }) => lines[from + f.open].replace(/^\s*[`~]+\s*/, '').split(/\s/)[0]
+    const rawLanguage = (f: { open: number }) => lines[from + f.open].replace(/^\s*[`~]+\s*/, '').split(/\s/)[0]
+    const language = (f: { open: number }) => normalizeCodeLang(rawLanguage(f))
+    const wantedLang = normalizeCodeLang(payload.codeLang)
     const contentCache = new Map<number, string[]>()
     const content = (f: { open: number; close: number }) => {
       let folded = contentCache.get(f.open)
       if (!folded) {
-        folded = lines.slice(from + f.open + 1, from + f.close).map(foldText)
+        folded = lines.slice(from + f.open + 1, from + f.close).map((l) => foldText(stripShikiMagic(l)))
         contentCache.set(f.open, folded)
       }
       return folded
@@ -163,18 +213,23 @@ export function locateSource(
     const codeLineFolded = payload.codeLineText ? foldText(payload.codeLineText) : ''
     let block = fences.find(
       (f) =>
-        (!payload.codeLang || language(f) === payload.codeLang) &&
+        (!wantedLang || language(f) === wantedLang) &&
         !!payload.codeLineText &&
         content(f).includes(codeLineFolded)
     )
     if (!block && payload.codeText)
       block = fences.find(
         (f) =>
-          (!payload.codeLang || language(f) === payload.codeLang) &&
-          foldText(lines.slice(from + f.open + 1, from + f.close).join('\n')).startsWith(foldText(payload.codeText!))
+          (!wantedLang || language(f) === wantedLang) &&
+          foldText(
+            lines
+              .slice(from + f.open + 1, from + f.close)
+              .map(stripShikiMagic)
+              .join('\n')
+          ).startsWith(foldText(payload.codeText!))
       )
     const byContent = !!block
-    block ||= fences.filter((f) => !/^(mermaid|plantuml|.*monaco|.*magic-move)/i.test(language(f)))[
+    block ||= fences.filter((f) => !/^(mermaid|plantuml|.*monaco|.*magic-move)/i.test(rawLanguage(f)))[
       payload.codeBlockIndex || 0
     ]
     if (block) {
@@ -238,9 +293,13 @@ export function locateSource(
     if (hidden.has(lineNo)) continue
     const score = scoreLine(lines[lineNo])
     if (!best || score > best.score) {
-      const plain = normalizeMarkdownLine(lines[lineNo]).text
-      const phraseIndex = clicked ? plain.indexOf(clicked) : -1
-      best = { line: lineNo + 1, score, column: phraseIndex >= 0 ? phraseIndex + 1 : 1 }
+      const normalized = normalizeMarkdownLine(lines[lineNo])
+      const phraseIndex = clicked ? normalized.text.indexOf(clicked) : -1
+      best = {
+        line: lineNo + 1,
+        score,
+        column: phraseIndex >= 0 ? (normalized.columns[phraseIndex] ?? phraseIndex) + 1 : 1
+      }
     }
   }
   if (best && best.score >= 0.2)

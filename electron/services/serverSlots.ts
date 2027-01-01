@@ -10,6 +10,22 @@ export class ServerSlots {
     abort: () => void
   }> = []
   constructor(private limit: () => number) {}
+  hasCapacity(): boolean {
+    return this.active.size < this.limit()
+  }
+  touch(id: string): void {
+    if (!this.active.has(id)) return
+    this.active.delete(id)
+    this.active.add(id)
+  }
+  /** Returns the least-recently-used leased slot whose projectId is not excluded. */
+  oldestLeaseExcluding(excludedProjectIds: Set<string>): string | undefined {
+    for (const leaseId of this.active) {
+      const projectId = leaseId.split(':')[0]
+      if (!excludedProjectIds.has(projectId)) return leaseId
+    }
+    return undefined
+  }
   acquire(id: string, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(new Error('Đã huỷ khởi chạy'))
     return new Promise((resolve, reject) => {
@@ -25,6 +41,9 @@ export class ServerSlots {
   }
   release(id: string): void {
     this.active.delete(id)
+    this.drain()
+  }
+  refresh(): void {
     this.drain()
   }
   private drain(): void {

@@ -8,6 +8,8 @@ interface SettingsContextValue {
   settings: AppSettings
   ready: boolean
   effectiveThemeId: string
+  importWarnings: string[]
+  setImportWarnings: React.Dispatch<React.SetStateAction<string[]>>
   previewTheme: (themeId: string | null) => void
   update: (partial: DeepPartial<AppSettings>) => Promise<void>
   reset: (group?: SettingsGroup) => Promise<void>
@@ -19,10 +21,14 @@ function mergeSettings(base: AppSettings, patch: DeepPartial<AppSettings>): AppS
   const merge = (left: any, right: any): any => {
     const result = { ...left }
     Object.entries(right || {}).forEach(([key, value]) => {
-      result[key] =
-        value && typeof value === 'object' && !Array.isArray(value) && left[key] && typeof left[key] === 'object'
-          ? merge(left[key], value)
-          : value
+      if (value === null) {
+        result[key] = undefined
+      } else {
+        result[key] =
+          value && typeof value === 'object' && !Array.isArray(value) && left[key] && typeof left[key] === 'object'
+            ? merge(left[key], value)
+            : value
+      }
     })
     return result
   }
@@ -32,6 +38,7 @@ function mergeSettings(base: AppSettings, patch: DeepPartial<AppSettings>): AppS
 export const SettingsProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [settings, setSettings] = useState<AppSettings>(() => structuredClone(DEFAULT_SETTINGS))
   const [ready, setReady] = useState(false)
+  const [importWarnings, setImportWarnings] = useState<string[]>([])
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true
   )
@@ -39,19 +46,24 @@ export const SettingsProvider: React.FC<React.PropsWithChildren> = ({ children }
 
   useEffect(() => {
     let mounted = true
+    // Subscribe before settings.get() so startup recovery warnings emitted by main are never dropped.
+    const offWarnings = api.settings.onImportWarnings((warnings) => {
+      if (mounted && warnings?.length) setImportWarnings(warnings)
+    })
+    const offSettings = api.settings.onChange(setSettings)
+    const offSystem = api.settings.onSystemTheme((theme) => setSystemDark(theme === 'dark'))
     void api.settings
       .get()
       .then((loaded) => {
         if (mounted && loaded) setSettings(loaded)
       })
       .finally(() => mounted && setReady(true))
-    const offSettings = api.settings.onChange(setSettings)
-    const offSystem = api.settings.onSystemTheme((theme) => setSystemDark(theme === 'dark'))
     const media = window.matchMedia?.('(prefers-color-scheme: dark)')
     const onMedia = (event: MediaQueryListEvent) => setSystemDark(event.matches)
     media?.addEventListener?.('change', onMedia)
     return () => {
       mounted = false
+      offWarnings()
       offSettings()
       offSystem()
       media?.removeEventListener?.('change', onMedia)
@@ -89,8 +101,8 @@ export const SettingsProvider: React.FC<React.PropsWithChildren> = ({ children }
   }, [])
   const previewTheme = useCallback((themeId: string | null) => setPreviewThemeId(themeId), [])
   const value = useMemo(
-    () => ({ settings, ready, effectiveThemeId, previewTheme, update, reset }),
-    [settings, ready, effectiveThemeId, previewTheme, update, reset]
+    () => ({ settings, ready, effectiveThemeId, importWarnings, setImportWarnings, previewTheme, update, reset }),
+    [settings, ready, effectiveThemeId, importWarnings, previewTheme, update, reset]
   )
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>
 }

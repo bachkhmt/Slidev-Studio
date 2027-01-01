@@ -125,11 +125,6 @@ export class ProjectRegistry {
         return { valid: false, entryFiles: [], reason: 'studio-report.json hoặc file LaTeX chính không hợp lệ.' }
       }
     }
-    if (files.includes('main.tex') && !files.includes('package.json')) {
-      const source = await fs.readFile(path.join(folderPath, 'main.tex'), 'utf8')
-      if (/\\documentclass(?:\[[^\]]*\])?\s*\{/.test(source))
-        return { valid: true, entryFiles: ['main.tex'], kind: 'latex' }
-    }
     let hasSlidevDep = false
 
     // Check package.json
@@ -144,6 +139,21 @@ export class ProjectRegistry {
         // ignore json error
       }
     }
+
+    const candidates = files.filter((file) => /^[^\\/-][^\\/]*\.tex$/.test(file) && !file.includes('..'))
+    if (!hasSlidevDep)
+      for (const file of candidates.sort((a, b) => Number(b === 'main.tex') - Number(a === 'main.tex'))) {
+        try {
+          const texPath = path.join(folderPath, file)
+          if ((await fs.lstat(texPath)).isFile()) {
+            const source = await readPrefix(texPath, 16384)
+            if (/\\documentclass(?:\[[^\]]*\])?\s*\{/.test(source))
+              return { valid: true, entryFiles: [file], kind: 'latex' }
+          }
+        } catch {
+          // ignore unreadable TeX files and continue Slidev validation
+        }
+      }
 
     // Check markdown files
     const mdFiles = files.filter((f) => f.endsWith('.md') && f.toLowerCase() !== 'readme.md')
@@ -192,7 +202,7 @@ export class ProjectRegistry {
         valid: false,
         entryFiles: [],
         reason:
-          'Thư mục không chứa cấu hình Slidev hợp lệ (không có @slidev/cli trong package.json và không tìm thấy file .md có frontmatter Slidev).'
+          'Không tìm thấy dự án Slidev hoặc báo cáo. Chọn thư mục chứa tệp .tex có \\documentclass, studio-report.json hoặc tệp Markdown Slidev.'
       }
     }
 
@@ -223,6 +233,16 @@ export class ProjectRegistry {
       existing.lastOpenedAt = new Date().toISOString()
       const discovered = new Set(validation.entryFiles)
       const existingEntries = Array.isArray(existing.entryFiles) ? existing.entryFiles : []
+      if (validation.kind === 'latex' && existing.kind === 'latex') {
+        const preferred = existingEntries[0]
+        if (
+          preferred &&
+          /^[^\\/-][^\\/]*\.tex$/.test(preferred) &&
+          !preferred.includes('..') &&
+          (await fs.lstat(path.join(resolvedPath, preferred)).catch(() => null))?.isFile()
+        )
+          discovered.add(preferred)
+      }
       const previous = existingEntries.filter((file) => discovered.has(file))
       existing.entryFiles = [...previous, ...validation.entryFiles.filter((file) => !previous.includes(file))]
       existing.kind = validation.kind || 'slidev'

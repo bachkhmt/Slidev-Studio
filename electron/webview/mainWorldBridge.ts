@@ -26,7 +26,11 @@ export async function pushSlidevRoute(no: number): Promise<boolean> {
     return await webFrame.executeJavaScript(`(async () => {
       const router = document.querySelector('#app')?.__vue_app__?.config?.globalProperties?.$router;
       if (!router?.push) return false;
-      try { await router.push('/' + ${no}); return true } catch { return false }
+      try {
+        const query = router.currentRoute?.value?.query;
+        await router.push(query && Object.keys(query).length ? { path: '/' + ${no}, query } : '/' + ${no});
+        return true;
+      } catch { return false }
     })()`)
   } catch {
     return false

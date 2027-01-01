@@ -90,7 +90,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 61: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 62: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 63: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-64: {"ok":false,"line":46,"reason":"YAML trong frontmatter chưa hợp lệ"}
+64: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 65: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 66: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 67: {"ok":false,"line":68,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -174,7 +174,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 145: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 146: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 147: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-148: {"ok":false,"line":137,"reason":"YAML trong frontmatter chưa hợp lệ"}
+148: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 149: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 150: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 151: {"ok":false,"line":152,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -255,7 +255,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 226: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 227: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 228: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-229: {"ok":false,"line":221,"reason":"YAML trong frontmatter chưa hợp lệ"}
+229: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 230: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 231: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 232: {"ok":false,"line":233,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -349,7 +349,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 320: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 321: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 322: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-323: {"ok":false,"line":297,"reason":"YAML trong frontmatter chưa hợp lệ"}
+323: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 324: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 325: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 326: {"ok":false,"line":327,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -422,7 +422,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 393: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 394: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 395: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-396: {"ok":false,"line":388,"reason":"YAML trong frontmatter chưa hợp lệ"}
+396: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 397: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 398: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 399: {"ok":false,"line":400,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -506,7 +506,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 477: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 478: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 479: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-480: {"ok":false,"line":472,"reason":"YAML trong frontmatter chưa hợp lệ"}
+480: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 481: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 482: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 483: {"ok":false,"line":484,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -597,7 +597,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 568: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 569: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 570: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-571: {"ok":false,"line":553,"reason":"YAML trong frontmatter chưa hợp lệ"}
+571: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 572: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 573: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 574: {"ok":false,"line":575,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -681,7 +681,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 652: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 653: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 654: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
-655: {"ok":false,"line":647,"reason":"YAML trong frontmatter chưa hợp lệ"}
+655: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 656: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 657: {"ok":false,"line":726,"reason":"Thẻ <STYLE> chưa được đóng"}
 658: {"ok":false,"line":659,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -765,7 +765,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 736: {"ok":false,"line":727,"reason":"Thẻ <STYLE> chưa được đóng"}
 737: {"ok":false,"line":727,"reason":"Thẻ <STYLE> chưa được đóng"}
 738: {"ok":false,"line":727,"reason":"Thẻ <STYLE> chưa được đóng"}
-739: {"ok":false,"line":720,"reason":"YAML trong frontmatter chưa hợp lệ"}
+739: {"ok":false,"line":727,"reason":"Thẻ <STYLE> chưa được đóng"}
 740: {"ok":false,"line":727,"reason":"Thẻ <STYLE> chưa được đóng"}
 741: {"ok":false,"line":727,"reason":"Thẻ <STYLE> chưa được đóng"}
 742: {"ok":false,"line":743,"reason":"YAML trong frontmatter chưa hợp lệ"}
@@ -916,7 +916,7 @@ exports[`perf golden: checkSlideMarkdown > matches the recorded output for every
 61: {"ok":false,"line":95,"reason":"Thẻ <STYLE> chưa được đóng"}
 62: {"ok":false,"line":95,"reason":"Thẻ <STYLE> chưa được đóng"}
 63: {"ok":false,"line":95,"reason":"Thẻ <STYLE> chưa được đóng"}
-64: {"ok":false,"line":46,"reason":"YAML trong frontmatter chưa hợp lệ"}
+64: {"ok":false,"line":95,"reason":"Thẻ <STYLE> chưa được đóng"}
 65: {"ok":false,"line":95,"reason":"Thẻ <STYLE> chưa được đóng"}
 66: {"ok":false,"line":95,"reason":"Thẻ <STYLE> chưa được đóng"}
 67: {"ok":false,"line":68,"reason":"YAML trong frontmatter chưa hợp lệ"}

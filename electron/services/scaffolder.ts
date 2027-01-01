@@ -212,7 +212,8 @@ export class Scaffolder {
           await fs.writeFile(main, source, 'utf8')
         }
         const project = await projectStore.addProjectFromFolder(destination, true)
-        win?.webContents.send('scaffold:log', markdown ? 'Đã tạo báo cáo Markdown. Đang mở preview PDF.' : 'Đã tạo báo cáo LaTeX. Mở workspace để biên dịch và xem PDF.')
+        if (win && !win.isDestroyed())
+          win.webContents.send('scaffold:log', markdown ? 'Đã tạo báo cáo Markdown. Đang mở preview PDF.' : 'Đã tạo báo cáo LaTeX. Mở workspace để biên dịch và xem PDF.')
         return project
       } catch (error) {
         // Keep a partially registered project recoverable instead of deleting user-editable source.

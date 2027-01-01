@@ -20,8 +20,19 @@ function publishDraftState(path: string, dirty: boolean, revision: number) {
   }
 }
 
+async function readEditorFile(path: string): Promise<string> {
+  if (fs.readFileSafe) {
+    const result = await fs.readFileSafe(path)
+    if (result.kind === 'binary') throw new Error('Tệp nhị phân không thể mở trong trình soạn thảo văn bản.')
+    if (result.kind === 'too-large')
+      throw new Error(`Tệp quá lớn (${(result.size / (1024 * 1024)).toFixed(1)} MB > 2 MB) để mở trong trình soạn thảo.`)
+    return result.content ?? ''
+  }
+  return fs.readFile(path)
+}
+
 export const documents = new DocumentStore({
-  readFile: (path) => fs.readFile(path),
+  readFile: readEditorFile,
   writeFile: (...args: [string, string, FileStamp?]) => fs.writeFile(...args),
   ...(fs.statFile ? { statFile: (path: string) => fs.statFile(path) } : {}),
   ...(fs.watchDocuments ? { watch: (paths: string[]) => void fs.watchDocuments(paths).catch(() => {}) } : {}),

@@ -17,7 +17,8 @@ const api = {
     }
   },
   documents: {
-    state: (path: string, dirty: boolean, revision: number) => ipcRenderer.send('documents:state', path, dirty, revision),
+    state: (path: string, dirty: boolean, revision: number) =>
+      ipcRenderer.send('documents:state', path, dirty, revision),
     draftResult: (id: string, text: string | null) => ipcRenderer.send('documents:draft-result', id, text),
     onGetDraft: (callback: (request: { id: string; paths: string[] }) => void) => {
       const listener = (_event: unknown, request: { id: string; paths: string[] }) => callback(request)
@@ -34,9 +35,18 @@ const api = {
     compiler: () => ipcRenderer.invoke('reports:compiler'),
     installCompiler: () => ipcRenderer.invoke('reports:installCompiler'),
     status: (id: string) => ipcRenderer.invoke('reports:status', id),
-    compile: (id: string, entry: string, automatic = false) => ipcRenderer.invoke('reports:compile', id, entry, automatic),
+    compile: (
+      id: string,
+      entry: string,
+      automatic = false,
+      engine?: import('../shared/reports').LatexEngine,
+      options?: import('../shared/reports').CompileOptions
+    ) =>
+      ipcRenderer.invoke('reports:compile', id, entry, automatic, engine, options),
+    latexPreview: (id: string, entry: string) => ipcRenderer.invoke('reports:latexPreview', id, entry),
     cancel: (id: string) => ipcRenderer.invoke('reports:cancel', id),
-    readPdf: (id: string, entry: string, reference = false) => ipcRenderer.invoke('reports:readPdf', id, entry, reference),
+    readPdf: (id: string, entry: string, reference = false) =>
+      ipcRenderer.invoke('reports:readPdf', id, entry, reference),
     exportPdf: (id: string, entry: string) => ipcRenderer.invoke('reports:exportPdf', id, entry),
     onChange: (callback: (data: import('../shared/reports').ReportSnapshot) => void) => {
       const listener = (_event: unknown, data: import('../shared/reports').ReportSnapshot) => callback(data)
@@ -80,6 +90,7 @@ const api = {
     relocate: (id: string) => ipcRenderer.invoke('projects:relocate', id),
     list: () => ipcRenderer.invoke('projects:list'),
     addFolder: () => ipcRenderer.invoke('projects:addFolder'),
+    importZip: () => ipcRenderer.invoke('projects:importZip'),
     remove: (id: string, trash = true) => ipcRenderer.invoke('projects:remove', id, trash),
     cloneFromGit: (url: string, targetDir: string) => ipcRenderer.invoke('projects:cloneFromGit', url, targetDir),
     cloneProject: (id: string, targetDir: string) => ipcRenderer.invoke('projects:cloneProject', id, targetDir),
@@ -164,7 +175,6 @@ const api = {
       return () => ipcRenderer.removeListener('fs:documents-changed', listener)
     },
     readFileSafe: (filePath: string) => ipcRenderer.invoke('fs:readFileSafe', filePath),
-    openExternal: (filePath: string) => ipcRenderer.invoke('fs:openExternal', filePath),
     listDirectory: (path: string) => ipcRenderer.invoke('fs:listDirectory', path),
     statFile: (path: string) => ipcRenderer.invoke('fs:statFile', path),
     readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath),
@@ -242,6 +252,15 @@ const api = {
   },
   system: {
     setZoom: (factor: number) => webFrame.setZoomFactor(factor)
+  },
+  window: {
+    isMac: process.platform === 'darwin',
+    isFullscreen: () => ipcRenderer.invoke('window:isFullscreen'),
+    onFullscreenChange: (callback: (isFullscreen: boolean) => void) => {
+      const listener = (_event: unknown, isFullscreen: boolean) => callback(isFullscreen)
+      ipcRenderer.on('window:fullscreen', listener)
+      return () => ipcRenderer.removeListener('window:fullscreen', listener)
+    }
   }
 }
 

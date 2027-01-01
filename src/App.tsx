@@ -32,6 +32,27 @@ export const App: React.FC = () => {
   useEffect(() => {
     documents.configure(settings.editor)
   }, [settings.editor])
+  useEffect(() => {
+    const isMac = Boolean(api.window?.isMac)
+    const root = document.documentElement
+    const applyInset = (fullscreen: boolean) => {
+      root.dataset.macosShell = isMac ? 'true' : 'false'
+      root.style.setProperty('--macos-traffic-inset', isMac && !fullscreen ? '82px' : '16px')
+    }
+    applyInset(false)
+    if (!isMac || !api.window) return
+    let active = true
+    void api.window.isFullscreen().then((fs) => {
+      if (active) applyInset(fs)
+    })
+    const off = api.window.onFullscreenChange((fs) => {
+      if (active) applyInset(fs)
+    })
+    return () => {
+      active = false
+      off()
+    }
+  }, [])
   useEffect(
     () =>
       api.lifecycle.onPrepareClose(async (request) => {
@@ -46,6 +67,7 @@ export const App: React.FC = () => {
   )
   const restoreAttempted = useRef(false)
   const openingProjectIds = useRef(new Set<string>())
+  const autoStartedRestoredIds = useRef(new Set<string>())
   const openTabsRef = useRef<OpenTab[]>(openTabs)
   openTabsRef.current = openTabs
   useEffect(() => {
@@ -70,6 +92,13 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', listener)
   }, [view, returnView, openSettings])
 
+  const defaultEntryFor = (project: ProjectItem) =>
+    project.entryFiles[0] ||
+    (project.kind === 'latex' ? 'main.tex' : project.kind === 'markdown-report' ? 'main.md' : 'slides.md')
+
+  const joinProjectPath = (root: string, relative: string) =>
+    `${root.replace(/[\\/]+$/, '')}${root.includes('\\') ? '\\' : '/'}${relative}`
+
   const handleOpenProject = useCallback(async (project: ProjectItem) => {
     // Check if already open in tabs
     const existingIndex = openTabsRef.current.findIndex((t) => t.project.id === project.id)
@@ -79,12 +108,13 @@ export const App: React.FC = () => {
       return
     }
     openingProjectIds.current.add(project.id)
+    autoStartedRestoredIds.current.add(project.id)
 
-    const defaultEntry = project.entryFiles[0] || (project.kind === 'latex' ? 'main.tex' : project.kind === 'markdown-report' ? 'main.md' : 'slides.md')
+    const defaultEntry = defaultEntryFor(project)
     const initialTab: OpenTab = {
       project,
       activeEntryFile: defaultEntry,
-      activeFilePath: `${project.path}/${defaultEntry}`,
+      activeFilePath: joinProjectPath(project.path, defaultEntry),
       status: isReportKind(project.kind) ? 'idle' : 'starting',
       logs: []
     }
@@ -168,12 +198,20 @@ export const App: React.FC = () => {
     [ignoreInstallScripts, trustRequest]
   )
 
+  const hydratedTabIds = useRef(new Set<string>())
   const openTabIds = openTabs.map((tab) => tab.project.id).join('|')
   useEffect(() => {
-    for (const projectId of openTabIds.split('|').filter(Boolean)) {
+    const activeIds = new Set(openTabIds.split('|').filter(Boolean))
+    for (const id of hydratedTabIds.current) {
+      if (!activeIds.has(id)) hydratedTabIds.current.delete(id)
+    }
+    for (const projectId of activeIds) {
+      if (hydratedTabIds.current.has(projectId)) continue
+      hydratedTabIds.current.add(projectId)
       void Promise.all([api.process.getStatus(projectId), api.process.getLogs(projectId)])
         .then(([status, logs]) => {
-          if (status) processStore.setStatus(status)
+          if (!openTabsRef.current.some((tab) => tab.project.id === projectId)) return
+          if (status && !processStore.getStatusSnapshot(projectId).status) processStore.setStatus(status)
           if (logs.length) processStore.appendLogs(projectId, logs)
         })
         .catch(() => {})
@@ -193,39 +231,63 @@ export const App: React.FC = () => {
     if (!Array.isArray(projectIds) || projectIds.length === 0) return
     void api.projects.list().then((projects) => {
       const byId = new Map(projects.map((project) => [project.id, project]))
+      const alreadyOpen = new Set(openTabsRef.current.map((tab) => tab.project.id))
       const restored: OpenTab[] = [...new Set(projectIds)].flatMap((id) => {
+        if (alreadyOpen.has(id)) return []
         const project = byId.get(id)
-        if (!project) return []
-        const entry = project.entryFiles[0] || 'slides.md'
+        if (!project || project.missing) return []
+        const entry = defaultEntryFor(project)
         return [
           {
             project,
             activeEntryFile: entry,
-            activeFilePath: `${project.path}/${entry}`,
+            activeFilePath: joinProjectPath(project.path, entry),
             status: 'idle' as const,
             logs: []
           }
         ]
       })
-      openTabsRef.current = restored
-      setOpenTabs(restored)
-      if (restored[0]) {
-        setActiveTabId(restored[0].project.id)
+      if (!restored.length) return
+      const merged = [...openTabsRef.current, ...restored]
+      openTabsRef.current = merged
+      setOpenTabs(merged)
+      if (!activeTabId && merged[0]) {
+        setActiveTabId(merged[0].project.id)
         setView('workspace')
       }
     })
-  }, [handleOpenProject, ready, settings.projects.restoreTabsOnLaunch])
+  }, [activeTabId, ready, settings.projects.restoreTabsOnLaunch])
 
   useEffect(() => {
     void api.process.setActiveProject(view === 'workspace' ? activeTabId : '')
-    if (view !== 'workspace') return
+    if (view !== 'workspace' || !activeTabId) return
     const tab = openTabsRef.current.find((item) => item.project.id === activeTabId)
-    if (tab?.status === 'idle' && !isReportKind(tab.project.kind) && !openingProjectIds.current.has(activeTabId)) {
+    if (
+      tab &&
+      !isReportKind(tab.project.kind) &&
+      !autoStartedRestoredIds.current.has(activeTabId) &&
+      !openingProjectIds.current.has(activeTabId)
+    ) {
+      autoStartedRestoredIds.current.add(activeTabId)
+      const liveStatus = processStore.getStatusSnapshot(activeTabId).status?.status
+      if (liveStatus && liveStatus !== 'idle') return
       openingProjectIds.current.add(activeTabId)
+      const startingId = activeTabId
       void api.process
-        .start(activeTabId, tab.project.path, tab.activeEntryFile)
-        .catch((error) => processStore.setStatus({ projectId: activeTabId, status: 'error', error: error.message }))
-        .finally(() => openingProjectIds.current.delete(activeTabId))
+        .start(startingId, tab.project.path, tab.activeEntryFile)
+        .catch((err: any) => {
+          if (!openTabsRef.current.some((item) => item.project.id === startingId)) return
+          if (
+            err?.code === 'STOPPED_BY_USER' ||
+            /đã huỷ/i.test(err?.message || '') ||
+            processStore.getSnapshot(startingId).status?.status === 'stopped'
+          ) {
+            processStore.setStatus({ projectId: startingId, status: 'stopped' })
+          } else {
+            processStore.setStatus({ projectId: startingId, status: 'error', error: err?.message || String(err) })
+          }
+        })
+        .finally(() => openingProjectIds.current.delete(startingId))
     }
   }, [activeTabId, view])
 
@@ -279,6 +341,7 @@ export const App: React.FC = () => {
         modelCache.release(closing.project.path)
         documents.releaseProject(closing.project.path)
       }
+      autoStartedRestoredIds.current.delete(projectId)
       processStore.release(projectId)
       removeTabState(projectId)
       setCloseConfirmId(null)
@@ -296,8 +359,15 @@ export const App: React.FC = () => {
     setOpenTabs(nextTabs)
   }, [])
 
+  const handleBeforeRemoveProject = useCallback(async (projectId: string) => {
+    const open = openTabsRef.current.find((tab) => tab.project.id === projectId)
+    if (!open) return true
+    return documents.prepareClose(open.project.path, api.lifecycle.confirmUnsaved)
+  }, [])
+
   const handleProjectRemoved = useCallback(
     (projectId: string) => {
+      const closing = openTabsRef.current.find((tab) => tab.project.id === projectId)
       try {
         const ids = (JSON.parse(localStorage.getItem('slidev-studio-open-tabs') || '[]') as string[]).filter(
           (id) => id !== projectId
@@ -306,10 +376,34 @@ export const App: React.FC = () => {
       } catch {
         localStorage.removeItem('slidev-studio-open-tabs')
       }
+      if (closing) {
+        modelCache.release(closing.project.path)
+        documents.releaseProject(closing.project.path, true)
+      }
+      autoStartedRestoredIds.current.delete(projectId)
+      processStore.release(projectId)
       removeTabState(projectId)
     },
     [removeTabState]
   )
+
+  const handleProjectUpdated = useCallback((project: ProjectItem) => {
+    const existing = openTabsRef.current.find((tab) => tab.project.id === project.id)
+    if (!existing) return
+    const pathChanged = existing.project.path !== project.path
+    if (pathChanged) {
+      modelCache.release(existing.project.path)
+      documents.releaseProject(existing.project.path, true)
+    }
+    const nextEntry = project.entryFiles.includes(existing.activeEntryFile)
+      ? existing.activeEntryFile
+      : defaultEntryFor(project)
+    handleUpdateTab(project.id, {
+      project,
+      activeEntryFile: nextEntry,
+      ...(pathChanged ? { activeFilePath: joinProjectPath(project.path, nextEntry) } : {})
+    })
+  }, [handleUpdateTab])
 
   const handleCreatedNewProject = (newProject: ProjectItem) => {
     void handleOpenProject(newProject)
@@ -317,13 +411,15 @@ export const App: React.FC = () => {
 
   return (
     <Suspense fallback={<div className="p-8 text-slate-400">Đang tải...</div>}>
-      <div className="h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
+      <div className="h-dvh w-screen overflow-hidden bg-[var(--chrome-bg,var(--app-surface,#0f172a))] text-slate-100 flex flex-col font-sans">
         {view === 'home' && (
           <HomeDashboard
             onOpenProject={handleOpenProject}
             onNavigateNewProject={() => setView('wizard')}
             onOpenSettings={openSettings}
+            onBeforeRemoveProject={handleBeforeRemoveProject}
             onProjectRemoved={handleProjectRemoved}
+            onProjectUpdated={handleProjectUpdated}
           />
         )}
 

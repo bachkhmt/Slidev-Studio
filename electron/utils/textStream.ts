@@ -8,4 +8,8 @@ export function onTextData(stream: Pick<Readable, 'on'> | null | undefined, hand
     const text = typeof chunk === 'string' ? chunk : decoder.write(chunk)
     if (text) handler(text)
   })
+  stream.on('end', () => {
+    const rest = decoder.end()
+    if (rest) handler(rest)
+  })
 }

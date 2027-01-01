@@ -44,16 +44,21 @@ export async function paginateMarkdownReport(): Promise<number> {
     }
     numberFront()
     for (const item of items) {
-      if (item.tagName === 'H1') title = item.textContent || title
+      const isHeading = item.tagName === 'H1'
+      if (isHeading) title = item.textContent || title
       area.append(item)
       if (area.scrollHeight <= area.clientHeight + 1) continue
       item.remove()
       const next = sheet.cloneNode(false) as HTMLElement
       const nextArea = document.createElement('div')
       nextArea.className = 'page-content'
-      const heading = document.createElement('h1')
-      heading.textContent = `${title} (continued)`
-      nextArea.append(heading, item)
+      if (isHeading) {
+        nextArea.append(item)
+      } else {
+        const heading = document.createElement('h1')
+        heading.textContent = `${title} (continued)`
+        nextArea.append(heading, item)
+      }
       next.append(nextArea, document.createElement('footer'))
       current.after(next)
       current = next
@@ -120,45 +125,67 @@ export async function paginateMarkdownReport(): Promise<number> {
   const fits = () => content.scrollHeight <= content.clientHeight + 1
   const splitParagraph = (element: HTMLElement) => {
     const parent = element.parentNode!
-    const splitAt = (offset: number) => {
+    const isPre = element.tagName === 'PRE'
+    const locateOffset = (target: number) => {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
       let node = walker.nextNode(),
-        left = offset
+        left = target
       while (node && left > (node.textContent?.length || 0)) {
         left -= node.textContent?.length || 0
         node = walker.nextNode()
       }
-      if (!node) return null
+      return node ? { node, offset: left } : null
+    }
+    const splitAt = (firstEnd: number, restStart: number) => {
+      const a = locateOffset(firstEnd)
+      const b = locateOffset(restStart)
+      if (!a || !b) return null
       const before = document.createRange()
       before.setStart(element, 0)
-      before.setEnd(node, left)
+      before.setEnd(a.node, a.offset)
       const after = document.createRange()
-      after.setStart(node, left)
+      after.setStart(b.node, b.offset)
       after.setEnd(element, element.childNodes.length)
       const first = element.cloneNode(false) as HTMLElement,
         rest = element.cloneNode(false) as HTMLElement
       first.append(before.cloneContents())
       rest.append(after.cloneContents())
+      if (!(first.textContent || '').trim() || !(rest.textContent || '').trim()) return null
       return [first, rest]
     }
-    const words: number[] = []
+    const points: Array<[number, number]> = []
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     let textNode = walker.nextNode(),
       offset = 0
     while (textNode) {
       const text = textNode.textContent || ''
-      if (!textNode.parentElement?.closest('.katex'))
-        for (const match of text.matchAll(/\s+/g)) words.push(offset + match.index! + match[0].length)
+      if (!textNode.parentElement?.closest('.katex')) {
+        if (isPre) {
+          // For code blocks, split at newlines only so leading indentation on the next line is preserved.
+          for (const match of text.matchAll(/\n/g)) {
+            points.push([offset + match.index!, offset + match.index! + 1])
+          }
+        } else {
+          for (const match of text.matchAll(/\s+/g)) {
+            const cut = offset + match.index! + match[0].length
+            points.push([cut, cut])
+          }
+        }
+      }
       offset += text.length
       textNode = walker.nextNode()
     }
     let low = 0,
-      high = words.length - 1,
+      high = points.length - 1,
       best: HTMLElement[] | null = null
     while (low <= high) {
       const mid = (low + high) >> 1,
-        split = splitAt(words[mid])
-      if (!split) break
+        [firstEnd, restStart] = points[mid],
+        split = splitAt(firstEnd, restStart)
+      if (!split) {
+        low = mid + 1
+        continue
+      }
       parent.replaceChild(split[0], element)
       const ok = fits()
       parent.replaceChild(element, split[0])
@@ -244,6 +271,15 @@ export async function paginateMarkdownReport(): Promise<number> {
             if (parts) {
               item.replaceChild(parts[0], paragraph)
               tail.prepend(parts[1])
+            }
+          } else {
+            // Handle tight <li> items whose text/inline children sit directly inside <li>.
+            const parts = splitParagraph(item)
+            if (parts) {
+              parts[1].classList.add('continued-item')
+              block.replaceChild(parts[0], item)
+              while (tail.firstChild) parts[1].append(tail.firstChild)
+              tail.replaceChildren(...parts[1].childNodes)
             }
           }
         }

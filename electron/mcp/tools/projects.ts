@@ -10,9 +10,10 @@ export function registerProjectTools(server: McpServer, services: StudioToolServ
     { description: 'List registered projects.', inputSchema: { projectId: projectInput.projectId.optional() } },
     toolHandler(services, 'list_projects', ({ projectId }) => {
       const projects = projectId ? [getProject(services, projectId)] : services.projectStore.getProjects()
-      return projects.map(({ id, name, path, entryFiles }) => ({
+      return projects.map(({ id, name, path, entryFiles, kind }) => ({
         id,
         name,
+        kind: kind || 'slidev',
         path,
         entryFiles,
         status: services.processManager.getStatus(id)?.status ?? 'idle'

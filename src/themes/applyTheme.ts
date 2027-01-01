@@ -14,6 +14,7 @@ export function applyTheme(theme: Theme): void {
   root.style.setProperty('--chrome-bg', theme.chromeBg || theme.surface)
   root.style.setProperty('--chrome-fg', theme.chromeFg || theme.fg)
   root.setAttribute('data-theme', theme.id)
+  root.setAttribute('data-theme-kind', theme.kind)
   root.style.colorScheme = theme.kind
   try {
     const vars = Object.fromEntries([

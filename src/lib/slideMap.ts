@@ -50,7 +50,14 @@ export async function buildSlideMap(
     }
     const nextChain = new Set([...chain, file])
     const result: ResolvedSlide[] = []
-    for (const slide of parseSlideIndex(text, file)) {
+    const resolveSrc = (containingFile: string, reference: string): string => {
+      if (!reference) return containingFile
+      if (reference.startsWith('/')) return normalizeFile(`${projectRoot}${reference}`)
+      if (/^[a-z]:\//i.test(reference) || /^[a-z]+:\/\//i.test(reference)) return reference
+      const parent = containingFile.slice(0, containingFile.lastIndexOf('/') + 1)
+      return normalizeFile(`${parent}${reference}`)
+    }
+    for (const slide of parseSlideIndex(text, file, resolveSrc)) {
       if (!slide.src) result.push(slide)
       else {
         const [sourceFile, selection] = slide.src.split('#')

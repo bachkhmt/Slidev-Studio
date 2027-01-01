@@ -1,14 +1,34 @@
 import { DEFAULT_SETTINGS, type AppSettings } from '../../shared/settings'
 import { THEME_IDS } from '../../shared/themeIds'
-export function deepMerge<T extends Record<string, any>>(base: T, patch: Record<string, any>): T {
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const OPTIONAL_DEFAULT_OPTION_KEYS = new Set(['range', 'timeout', 'outputName'])
+const LIGHT_THEME_IDS = ['academic-overleaf', 'github-light'] as const
+const DARK_THEME_IDS = ['studio-dark', 'dracula', 'nord', 'catppuccin-mocha'] as const
+
+export function deepMerge<T extends Record<string, any>>(
+  base: T,
+  patch: Record<string, any>,
+  parentKey?: string
+): T {
   const result: Record<string, any> = structuredClone(base)
   for (const [key, value] of Object.entries(patch || {})) {
-    if (value === undefined || value === null) continue
-    if (base[key] && typeof base[key] === 'object' && !Array.isArray(base[key])) {
-      if (typeof value === 'object' && !Array.isArray(value)) result[key] = deepMerge(base[key], value)
+    if (FORBIDDEN_KEYS.has(key)) continue
+    if (value === undefined) continue
+    const hasOwnBase = Object.prototype.hasOwnProperty.call(base, key)
+    const isAllowedOptional = parentKey === 'defaultOptions' && OPTIONAL_DEFAULT_OPTION_KEYS.has(key)
+    // Allow explicit `null` to clear optional scalar fields (e.g. export.defaultOptions.range/timeout).
+    if (value === null) {
+      if (hasOwnBase || isAllowedOptional) result[key] = undefined
       continue
     }
-    if (Array.isArray(base[key]) && !Array.isArray(value)) continue
+    if (!hasOwnBase && !isAllowedOptional) continue
+    const baseValue = base[key]
+    if (baseValue && typeof baseValue === 'object' && !Array.isArray(baseValue)) {
+      if (typeof value === 'object' && !Array.isArray(value)) result[key] = deepMerge(baseValue, value, key)
+      continue
+    }
+    if (Array.isArray(baseValue) && !Array.isArray(value)) continue
     result[key] = structuredClone(value)
   }
   return result as T
@@ -25,16 +45,21 @@ export function sanitizeSettings(value: AppSettings, defaults: AppSettings): App
   const safeBoolean = (input: unknown, fallback: boolean): boolean => (typeof input === 'boolean' ? input : fallback)
   const themeIds = THEME_IDS
   const settings = deepMerge(structuredClone(DEFAULT_SETTINGS), value as unknown as Record<string, any>)
-  const legacyWorkspace = (value as any)?.defaultWorkspaceDir
-  const legacyNodePath = (value as any)?.nodePathOverride
-  const legacyFontSize = (value as any)?.editorFontSize
-  if (legacyWorkspace && !settings.projects.defaultWorkspaceDir) settings.projects.defaultWorkspaceDir = legacyWorkspace
-  if (legacyNodePath && !settings.system.nodePathOverride) settings.system.nodePathOverride = legacyNodePath
-  if (legacyFontSize) settings.editor.fontSize = legacyFontSize
+  // Only run v1 legacy top-level migrations on pre-v2 payloads so v2 imports cannot bypass field validation.
+  if ((value as any)?.settingsVersion !== 2) {
+    const legacyWorkspace = (value as any)?.defaultWorkspaceDir
+    const legacyNodePath = (value as any)?.nodePathOverride
+    const legacyFontSize = (value as any)?.editorFontSize
+    if (typeof legacyWorkspace === 'string' && legacyWorkspace && !settings.projects.defaultWorkspaceDir)
+      settings.projects.defaultWorkspaceDir = legacyWorkspace
+    if (typeof legacyNodePath === 'string' && legacyNodePath && !settings.system.nodePathOverride)
+      settings.system.nodePathOverride = legacyNodePath
+    if (legacyFontSize !== undefined) settings.editor.fontSize = legacyFontSize
+  }
   settings.settingsVersion = 2
   settings.appearance.themeId = pick(settings.appearance.themeId, themeIds, defaults.appearance.themeId)
-  settings.appearance.themeIdLight = pick(settings.appearance.themeIdLight, themeIds, 'academic-overleaf')
-  settings.appearance.themeIdDark = pick(settings.appearance.themeIdDark, themeIds, 'studio-dark')
+  settings.appearance.themeIdLight = pick(settings.appearance.themeIdLight, LIGHT_THEME_IDS, 'academic-overleaf')
+  settings.appearance.themeIdDark = pick(settings.appearance.themeIdDark, DARK_THEME_IDS, 'studio-dark')
   settings.appearance.uiZoom = safeNumber(settings.appearance.uiZoom, 1, 0.85, 1.25)
   settings.appearance.uiFontFamily = pick(
     settings.appearance.uiFontFamily,
@@ -118,17 +143,24 @@ export function sanitizeSettings(value: AppSettings, defaults: AppSettings): App
   )
   settings.export.outputDir = safeString(settings.export.outputDir, 'project/export')
   settings.export.openFolderAfterExport = safeBoolean(settings.export.openFolderAfterExport, false)
+  const rawDefaultOptions =
+    (value as any)?.export?.defaultOptions && typeof (value as any).export.defaultOptions === 'object'
+      ? (value as any).export.defaultOptions
+      : settings.export.defaultOptions
   const exportOptions =
-    settings.export.defaultOptions && typeof settings.export.defaultOptions === 'object'
-      ? settings.export.defaultOptions
+    rawDefaultOptions && typeof rawDefaultOptions === 'object'
+      ? rawDefaultOptions
       : DEFAULT_SETTINGS.export.defaultOptions
   settings.export.defaultOptions = {
-    range: typeof exportOptions.range === 'string' ? exportOptions.range : undefined,
+    range: typeof exportOptions.range === 'string' && exportOptions.range.trim() ? exportOptions.range : undefined,
     dark: safeBoolean(exportOptions.dark, false),
     withClicks: safeBoolean(exportOptions.withClicks, false),
     omitBackground: safeBoolean(exportOptions.omitBackground, false),
-    timeout: exportOptions.timeout === undefined ? undefined : safeNumber(exportOptions.timeout, 30000, 1000, 120000),
-    outputName: typeof exportOptions.outputName === 'string' ? exportOptions.outputName : undefined
+    timeout:
+      exportOptions.timeout === undefined || exportOptions.timeout === null
+        ? undefined
+        : safeNumber(exportOptions.timeout, 30000, 1000, 120000),
+    outputName: typeof exportOptions.outputName === 'string' && exportOptions.outputName.trim() ? exportOptions.outputName : undefined
   }
   settings.projects.defaultWorkspaceDir = safeString(
     settings.projects.defaultWorkspaceDir,

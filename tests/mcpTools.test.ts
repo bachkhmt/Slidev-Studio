@@ -135,7 +135,7 @@ describe('MCP read tools over the SDK', () => {
       'write_file'
     ])
     expect((await call('list_projects')).value).toEqual([
-      { id: 'deck', name: 'Deck', path: root, entryFiles: ['slides.md'], status: 'running' }
+      { id: 'deck', name: 'Deck', kind: 'slidev', path: root, entryFiles: ['slides.md'], status: 'running' }
     ])
     expect((await call('get_status')).value).toEqual({ status: 'running', port: 3030, url: 'http://127.0.0.1:3030' })
     expect((await call('get_compile_errors')).value).toEqual([

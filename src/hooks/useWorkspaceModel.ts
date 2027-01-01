@@ -45,7 +45,21 @@ export function useWorkspaceModel({
   const activeEntryFile = selectedTab?.activeEntryFile
 
   const [collab, setCollab] = useState<{ projectId: string; status: CollabStatus | null } | null>(null)
-  const [collabBusy, setCollabBusy] = useState(false)
+  const [collabBusyMap, setCollabBusyMap] = useState<Record<string, boolean>>({})
+  const collabBusy = Boolean(projectId && collabBusyMap[projectId])
+  const setCollabBusy = useCallback(
+    (busy: boolean) => {
+      if (!projectId) return
+      setCollabBusyMap((prev) => {
+        if (Boolean(prev[projectId]) === busy) return prev
+        const next = { ...prev }
+        if (busy) next[projectId] = true
+        else delete next[projectId]
+        return next
+      })
+    },
+    [projectId]
+  )
   const [collabLogin, setCollabLogin] = useState('')
   const [editorReload, setEditorReload] = useState(0)
   const collabStatus = collab?.projectId === projectId ? collab.status : undefined

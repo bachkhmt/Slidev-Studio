@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import {
   RefreshCw,
   Square,
@@ -52,6 +52,9 @@ export function WorkspaceToolbar({
   const projectId = currentTab.project.id
   const [isPortEditing, setIsPortEditing] = useState(false)
   const [portDraft, setPortDraft] = useState('')
+  useEffect(() => {
+    setIsPortEditing(false)
+  }, [projectId])
   const savePreferredPort = async () => {
     if (!currentTab) return
     const value = portDraft.trim() ? Number(portDraft) : undefined
@@ -140,7 +143,7 @@ export function WorkspaceToolbar({
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium flex items-center gap-1.5 ${
                 currentTab.status === 'running'
                   ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                  : currentTab.status === 'starting'
+                  : currentTab.status === 'starting' || currentTab.status === 'queued'
                     ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
                     : currentTab.status === 'installing'
                       ? 'bg-blue-500/10 text-blue-400 border border-blue-500/30'
@@ -168,11 +171,13 @@ export function WorkspaceToolbar({
                   ? isRecompiling
                     ? 'Recompiling (--force)...'
                     : 'Starting DevServer...'
-                  : currentTab.status === 'installing'
-                    ? 'Installing dependencies...'
-                    : currentTab.status === 'error'
-                      ? 'Server Error'
-                      : 'Server Stopped'}
+                  : currentTab.status === 'queued'
+                    ? 'Đang chờ slot server...'
+                    : currentTab.status === 'installing'
+                      ? 'Installing dependencies...'
+                      : currentTab.status === 'error'
+                        ? 'Server Error'
+                        : 'Server Stopped'}
             </span>
           </div>
         </div>
@@ -210,13 +215,26 @@ export function WorkspaceToolbar({
           ) : currentTab.status === 'starting' ||
             currentTab.status === 'installing' ||
             currentTab.status === 'queued' ? (
-            <button
-              disabled
-              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-800 text-slate-400 font-medium opacity-80"
-            >
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{currentTab.status === 'installing' ? 'Installing…' : 'Starting…'}</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-medium opacity-80">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>
+                  {currentTab.status === 'installing'
+                    ? 'Installing…'
+                    : currentTab.status === 'queued'
+                      ? 'Queued…'
+                      : 'Starting…'}
+                </span>
+              </span>
+              <button
+                onClick={stopDevServer}
+                title="Huỷ khởi chạy Slidev Server"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-400 transition-colors border border-slate-700"
+              >
+                <Square className="w-3 h-3 fill-current text-rose-400" />
+                <span>Huỷ</span>
+              </button>
+            </div>
           ) : (
             <button
               onClick={() => startDevServer()}

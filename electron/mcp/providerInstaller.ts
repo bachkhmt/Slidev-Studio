@@ -55,21 +55,119 @@ function isTargetCodexSection(header: string, serverName: string): boolean {
   return pattern.test(normalized)
 }
 
+function parseTomlSectionHeader(line: string): string | null {
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('[')) return null
+  const isArrayTable = trimmed.startsWith('[[')
+  const openLen = isArrayTable ? 2 : 1
+  let inQuote: '"' | "'" | null = null
+  let escaped = false
+  for (let i = openLen; i < trimmed.length; i++) {
+    const ch = trimmed[i]
+    if (inQuote) {
+      if (escaped) {
+        escaped = false
+        continue
+      }
+      if (inQuote === '"' && ch === '\\') {
+        escaped = true
+        continue
+      }
+      if (ch === inQuote) inQuote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch
+      continue
+    }
+    if (ch === ']') {
+      const closeLen = isArrayTable ? (trimmed[i + 1] === ']' ? 2 : 0) : 1
+      if (!closeLen) return null
+      const rest = trimmed.slice(i + closeLen).trim()
+      if (rest && !rest.startsWith('#')) return null
+      const header = trimmed.slice(openLen, i).trim()
+      return header ? header : null
+    }
+  }
+  return null
+}
+
+function updateMultilineState(
+  line: string,
+  state: { tripleQuote: '"""' | "'''" | null; bracketDepth: number }
+): void {
+  let i = 0
+  let inSingleQuote: '"' | "'" | null = null
+  let escaped = false
+  while (i < line.length) {
+    if (state.tripleQuote) {
+      if (state.tripleQuote === '"""' && line[i] === '\\') {
+        i += 2
+        continue
+      }
+      if (line.startsWith(state.tripleQuote, i)) {
+        state.tripleQuote = null
+        i += 3
+        continue
+      }
+      i += 1
+      continue
+    }
+    const ch = line[i]
+    if (inSingleQuote) {
+      if (escaped) {
+        escaped = false
+        i += 1
+        continue
+      }
+      if (inSingleQuote === '"' && ch === '\\') {
+        escaped = true
+        i += 1
+        continue
+      }
+      if (ch === inSingleQuote) inSingleQuote = null
+      i += 1
+      continue
+    }
+    if (ch === '#') break
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
+      state.tripleQuote = line.slice(i, i + 3) as '"""' | "'''"
+      i += 3
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      inSingleQuote = ch
+      i += 1
+      continue
+    }
+    if (ch === '[') state.bracketDepth += 1
+    else if (ch === ']' && state.bracketDepth > 0) state.bracketDepth -= 1
+    i += 1
+  }
+}
+
 export function mergeCodexToml(existingText: string, codexSnippet: string, serverName: string): string {
   const clean = existingText.replace(/^\uFEFF/, '')
   const newline = clean.includes('\r\n') ? '\r\n' : '\n'
   const lines = clean ? clean.split(/\r?\n/) : []
   const kept: string[] = []
   let skipping = false
+  const parseState: { tripleQuote: '"""' | "'''" | null; bracketDepth: number } = {
+    tripleQuote: null,
+    bracketDepth: 0
+  }
 
   for (const line of lines) {
-    const sectionMatch = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(line)
-    if (sectionMatch) {
-      skipping = isTargetCodexSection(sectionMatch[1], serverName)
+    const canBeHeader = !parseState.tripleQuote && parseState.bracketDepth === 0
+    const header = canBeHeader ? parseTomlSectionHeader(line) : null
+    if (header !== null) {
+      skipping = isTargetCodexSection(header, serverName)
       if (skipping) {
         while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop()
         continue
       }
+    } else {
+      updateMultilineState(line, parseState)
     }
     if (!skipping) kept.push(line)
   }
@@ -178,10 +276,10 @@ export async function installMcpProviderConfig(
   if (existingText !== null) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     backupPath = `${filePath}.slidev-backup-${stamp}`
-    await atomicWriteFile(backupPath, existingText)
+    await atomicWriteFile(backupPath, existingText, { mode: 0o600 })
   }
 
-  await atomicWriteFile(filePath, nextText)
+  await atomicWriteFile(filePath, nextText, { mode: 0o600 })
   return {
     providerId,
     filePath,

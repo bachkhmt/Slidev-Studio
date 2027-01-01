@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useRef, useState } from 'react'
+import React, { forwardRef, useCallback, useEffect, useRef, useState } from 'react'
 import { PreviewPane, type PreviewPaneHandle, type PreviewPaneProps } from './PreviewPane'
 import type { OpenTab } from '../pages/ProjectWorkspace'
 import { useProcessSnapshot } from '../state/processStore'
@@ -20,6 +20,12 @@ export const PreviewPool = forwardRef<PreviewPaneHandle, Props>((props, ref) => 
     for (const id of positions.current.keys())
       if (!props.tabs.some((t) => t.project.id === id)) positions.current.delete(id)
   }, [idKey, props.tabs, ids])
+  const rememberPosition = useCallback((id: string, no: number) => {
+    positions.current.set(id, no)
+  }, [])
+  const clearPosition = useCallback((id: string) => {
+    positions.current.delete(id)
+  }, [])
   return (
     <div className="relative h-full w-full">
       {ids.map((id) => {
@@ -34,7 +40,8 @@ export const PreviewPool = forwardRef<PreviewPaneHandle, Props>((props, ref) => 
             paneRef={id === props.projectId ? ref : undefined}
             props={props}
             position={positions.current.get(id)}
-            remember={(no) => positions.current.set(id, no)}
+            rememberPosition={rememberPosition}
+            clearPosition={clearPosition}
           />
         )
       })}
@@ -48,7 +55,8 @@ function Slot({
   paneRef,
   props,
   position,
-  remember
+  rememberPosition,
+  clearPosition
 }: {
   tab: OpenTab
   selected: boolean
@@ -56,9 +64,22 @@ function Slot({
   paneRef: any
   props: Props
   position?: number
-  remember: (no: number) => void
+  rememberPosition: (id: string, no: number) => void
+  clearPosition: (id: string) => void
 }) {
   const { status, compileError } = useProcessSnapshot(tab.project.id, false)
+  const effectiveStatus = selected ? props.status : status?.status || tab.status
+  // If a server restarts with restoreSlideAfterRestart disabled (restoreSlideNo explicitly null),
+  // clear the cached pool position so it cannot override the user's preference.
+  useEffect(() => {
+    if (selected && effectiveStatus === 'starting' && props.restoreSlideNo === null) {
+      clearPosition(tab.project.id)
+    }
+  }, [selected, effectiveStatus, props.restoreSlideNo, clearPosition, tab.project.id])
+  const onPositionChange = useCallback(
+    (no: number) => rememberPosition(tab.project.id, no),
+    [rememberPosition, tab.project.id]
+  )
   const base = selected
     ? props
     : {
@@ -80,8 +101,8 @@ function Slot({
         {...base}
         ref={paneRef}
         active={selected && visible}
-        onPositionChange={remember}
-        restoreSlideNo={base.restoreSlideNo || position || null}
+        onPositionChange={onPositionChange}
+        restoreSlideNo={selected ? base.restoreSlideNo : base.restoreSlideNo || position || null}
       />
     </div>
   )

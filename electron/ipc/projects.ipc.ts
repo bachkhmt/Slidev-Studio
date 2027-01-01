@@ -6,6 +6,7 @@ import { projectStore, ProjectItem } from '../services/projectStore'
 import { processManager } from '../services/processManager'
 import type { DeepPartial } from '../../shared/settings'
 import { canonicalPath, samePath } from '../utils/path'
+import { importLatexZip } from '../services/zipImport'
 
 function isSameOrInside(parentPath: string, candidatePath: string): boolean {
   const relative = path.relative(parentPath, candidatePath)
@@ -35,11 +36,31 @@ export function registerProjectsIpc(onSettingsChanged?: (settings: ReturnType<ty
     return projectStore.addProjectFromFolder(target)
   })
 
+  // The renderer never supplies a path: only a file the user picks here is extracted.
+  ipcMain.handle('projects:importZip', async (event): Promise<ProjectItem | null> => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const res = await dialog.showOpenDialog(win || BrowserWindow.getFocusedWindow()!, {
+      title: 'Chọn file .zip tải từ Overleaf',
+      properties: ['openFile'],
+      filters: [{ name: 'Zip', extensions: ['zip'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return importLatexZip(res.filePaths[0], projectStore)
+  })
+
   ipcMain.handle('projects:unregister', async (_event, id: string) => {
+    const project = projectStore.getProject(id)
+    if (project && (project.kind === 'latex' || project.kind === 'markdown-report')) {
+      await (await import('../services/reportManager')).reportManager.release(id)
+    }
     if (!(await processManager.stop(id, 'unregister'))) throw new Error('Chưa xác nhận được server đã dừng')
     return projectStore.removeProject(id)
   })
   ipcMain.handle('projects:relocate', async (event, id: string) => {
+    const project = projectStore.getProject(id)
+    if (project && (project.kind === 'latex' || project.kind === 'markdown-report')) {
+      await (await import('../services/reportManager')).reportManager.release(id)
+    }
     if (!(await processManager.stop(id, 'relocate'))) throw new Error('Chưa xác nhận được server đã dừng')
     const win = BrowserWindow.fromWebContents(event.sender)
     const result = await dialog.showOpenDialog(win!, {
@@ -115,6 +136,20 @@ export function registerProjectsIpc(onSettingsChanged?: (settings: ReturnType<ty
       )
     ) {
       safe.entryFiles = partial.entryFiles
+      const item = projectStore.getProject(id)
+      if (item?.kind === 'latex' && safe.entryFiles.length === 1) {
+        const { reportManager, reportEntry } = await import('../services/reportManager')
+        const chosen = safe.entryFiles[0]
+        reportEntry(item.path, chosen)
+        if (!(await fs.lstat(path.join(item.path, chosen))).isFile()) throw new Error('Tệp chính không hợp lệ.')
+        const manifest = path.join(item.path, 'studio-report.json')
+        if ((await fs.lstat(manifest).catch(() => null))?.isFile()) {
+          const original = (await fs.readJson(manifest).catch(() => null))?.mainFile
+          if (original && original !== chosen && item.entryFiles.includes(original))
+            safe.entryFiles = [chosen, original]
+        }
+        if (reportManager.status(id).state === 'compiling') throw new Error('Đang biên dịch báo cáo.')
+      }
     }
     return projectStore.updateProject(id, safe)
   })
