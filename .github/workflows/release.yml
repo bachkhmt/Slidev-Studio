@@ -1,0 +1,75 @@
+name: Release installers
+
+on:
+  push:
+    tags: ['v*']
+  # Changing the packaging setup builds the installers on the pull request, without releasing them.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - electron-builder.yml
+      - scripts/adhoc-sign.cjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --mac dmg --arm64 --x64 -c.afterPack=scripts/adhoc-sign.cjs
+            files: dist/*.dmg
+          - os: windows-latest
+            args: --win
+            files: dist/*.exe
+          - os: ubuntu-latest
+            args: --linux
+            files: dist/*.AppImage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Installers are named after package.json, so a mismatched tag would publish the wrong version.
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          # The renderer bundle (Monaco) can exceed Node's default ~2 GB heap on macOS runners.
+          NODE_OPTIONS: --max-old-space-size=4096
+      - run: npx electron-builder ${{ matrix.args }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      # A draft stays private until a maintainer has tried the installers and publishes it.
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" installers/*
+          --repo "$GITHUB_REPOSITORY"
+          --title "Slidev Studio $GITHUB_REF_NAME"
+          --generate-notes --verify-tag --draft
+        env:
+          GH_TOKEN: ${{ github.token }}
